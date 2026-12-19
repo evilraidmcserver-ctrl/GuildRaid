@@ -12,7 +12,7 @@ import java.util.List;
 
 public final class GuildCommand implements TabExecutor {
     private final GuildRaidPlugin plugin;
-    private final String[] subs = {"menu","create","invite","accept","leave","disband","kick","promote","demote","transfer","info","members","players","list","top","bank","wallet","vault","chat","settings","personal","ally","unally","relations","war","unwar","warinfo","forfeit","admin","help"};
+    private final String[] subs = {"menu","create","invite","accept","leave","disband","kick","promote","demote","transfer","info","level","members","players","list","top","bank","wallet","vault","chat","settings","personal","ally","unally","relations","war","unwar","warinfo","forfeit","admin","help"};
     public GuildCommand(GuildRaidPlugin plugin) { this.plugin = plugin; }
 
     @Override public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
@@ -30,6 +30,7 @@ public final class GuildCommand implements TabExecutor {
             case "demote" -> memberAction(p, args, "demote");
             case "transfer" -> transfer(p, args);
             case "info" -> info(p, args.length > 1 ? args[1] : null);
+            case "level", "levels" -> level(p);
             case "members", "players" -> members(p);
             case "list", "all" -> list(p);
             case "top" -> top(p);
@@ -59,12 +60,12 @@ public final class GuildCommand implements TabExecutor {
         if (a.length < 3) {
             fail(p, "用法：§f/guild create <名稱> <TAG>");
             p.sendMessage(plugin.msg("§7名稱 " + min + "–" + max + " 字、TAG " + tagMin + "–" + tagMax
-                    + " 字，僅限英文、數字、底線與連字號。"));
+                    + " 字，可使用中文、英文、數字、底線與連字號。"));
             return;
         }
         String name = a[1];
         String tag = a[2];
-        if (!name.matches("[A-Za-z0-9_-]+") || name.length() < min || name.length() > max || !tag.matches("[A-Za-z0-9]+") || tag.length() < tagMin || tag.length() > tagMax) {
+        if (!name.matches("[A-Za-z0-9_\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff-]+") || name.length() < min || name.length() > max || !tag.matches("[A-Za-z0-9\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+") || tag.length() < tagMin || tag.length() > tagMax) {
             fail(p, "公會名稱或 TAG 格式錯誤（名稱 " + min + "–" + max + " 字、TAG " + tagMin + "–" + tagMax + " 字）。"); return;
         }
         double cost = plugin.getConfig().getDouble("settings.create-cost", 0.0);
@@ -168,11 +169,12 @@ public final class GuildCommand implements TabExecutor {
         Guild g = name == null ? self(p) : plugin.guilds().byName(name);
         if (g == null) { fail(p, "找不到公會 §f" + name + "§c。"); return; }
         String card = Theme.guildCard(plugin, g);
-        // 資訊卡最後一行分隔線前插入外交摘要
+        // 資訊卡最後一行分隔線前插入外交摘要與等級權益
         int cut = card.lastIndexOf("\n" + Theme.SEP);
         p.sendMessage(card.substring(0, cut) + "\n"
                 + "§7◆ §7盟友 §f" + g.allies().size() + " §8| §7敵對 §f" + g.enemies().size()
-                + " §8| §7戰爭中 §f" + g.wars().size() + "\n" + Theme.SEP);
+                + " §8| §7戰爭中 §f" + g.wars().size() + "\n"
+                + Theme.levelBody(plugin, g) + "\n" + Theme.SEP);
     }
 
     private void members(Player p) {
@@ -320,7 +322,8 @@ public final class GuildCommand implements TabExecutor {
         if (a.length < 2) { fail(p, "用法：§f/guild ally <TAG>"); return; }
         Guild other = plugin.guilds().byName(a[1]); if (other == null || other == g) { fail(p, "找不到目標公會。"); return; }
         if (ally) {
-            if (g.allies().size() >= plugin.getConfig().getInt("settings.ally-limit", 3) || other.allies().size() >= plugin.getConfig().getInt("settings.ally-limit", 3)) { fail(p, "任一方的盟友數量已達上限。"); return; }
+            if (g.allies().size() >= g.levelDef().allyLimit()) { fail(p, "你的盟友數量已達 Lv." + g.level() + " 上限（" + g.levelDef().allyLimit() + " 個），升級可提高。"); return; }
+            if (other.allies().size() >= other.levelDef().allyLimit()) { fail(p, "對方盟友數量已達其等級上限。"); return; }
             g.allies().add(other.id()); other.allies().add(g.id()); g.enemies().remove(other.id()); other.enemies().remove(g.id());
             announce(g, "§6★ §7已與 §8[§c" + other.tag() + "§8] §f" + other.name() + " §7建立同盟。", null);
             announce(other, "§6★ §7已與 §8[§c" + g.tag() + "§8] §f" + g.name() + " §7建立同盟。", null);
@@ -345,9 +348,8 @@ public final class GuildCommand implements TabExecutor {
         Guild other = plugin.guilds().byName(a[1]); if (other == null || other == g) { fail(p, "找不到目標公會。"); return; }
         if (g.allies().contains(other.id())) { fail(p, "不能向盟友宣戰，請先 §f/guild unally " + other.tag() + " §c解除同盟。"); return; }
         if (plugin.guilds().warBetween(g.id(), other.id()) != null) { fail(p, "你們已經在戰爭中了。"); return; }
-        int maxWars = plugin.getConfig().getInt("settings.max-active-wars", 3);
-        if (plugin.countWars(g.id()) >= maxWars) { fail(p, "已達同時戰爭上限（" + maxWars + " 場）。"); return; }
-        if (plugin.countWars(other.id()) >= maxWars) { fail(p, "對方公會已達同時戰爭上限，暫時無法宣戰。"); return; }
+        if (plugin.countWars(g.id()) >= g.levelDef().warLimit()) { fail(p, "已達 Lv." + g.level() + " 同時戰爭上限（" + g.levelDef().warLimit() + " 場），升級可提高。"); return; }
+        if (plugin.countWars(other.id()) >= other.levelDef().warLimit()) { fail(p, "對方公會已達其等級同時戰爭上限，暫時無法宣戰。"); return; }
         long minutes = plugin.getConfig().getLong("settings.war-duration-minutes", 60);
         War war = plugin.guilds().startWar(g, other, minutes * 60_000L);
         if (war == null) { fail(p, "宣戰失敗，請稍後再試。"); return; }
@@ -382,9 +384,20 @@ public final class GuildCommand implements TabExecutor {
         if (other != null) announce(other, "§6★ §8[§c" + g.tag() + "§8] §7投降，戰爭結束（比分 §f" + theirs + " §8- §f" + mine + "§7）。", null);
     }
 
+    private void level(Player p) {
+        Guild g = plugin.guilds().byPlayer(p.getUniqueId());
+        p.sendMessage(Theme.levelTableBody(plugin, g));
+        plugin.sounds().play(p, "click");
+    }
+
     private void admin(Player p, String[] a) {
         if (!p.hasPermission("guildraid.admin")) { fail(p, "你沒有管理員權限。"); return; }
-        if (a.length < 3 || !a[1].equalsIgnoreCase("disband")) { fail(p, "用法：§f/guild admin disband <TAG/名稱>"); return; }
+        if (a.length >= 2 && a[1].equalsIgnoreCase("reload")) {
+            plugin.reloadAll();
+            ok(p, "設定已重新載入（config.yml / level.yml，共 " + LevelConfig.current().maxLevel() + " 個等級）。", false);
+            return;
+        }
+        if (a.length < 3 || !a[1].equalsIgnoreCase("disband")) { fail(p, "用法：§f/guild admin <reload|disband <TAG/名稱>>"); return; }
         Guild g = plugin.guilds().byName(a[2]);
         if (g == null) { fail(p, "找不到公會。"); return; }
         announce(g, "§4▲ §7公會 §8[§c" + g.tag() + "§8] §f" + g.name() + " §7已被管理員強制解散。", null);
@@ -401,7 +414,7 @@ public final class GuildCommand implements TabExecutor {
         p.sendMessage("§6◆ §f§l公會指令 §7（別名 §f/g§7）");
         p.sendMessage("§6★ §7面板 §f/guild §8| §7建立 §f/guild create <名稱> <TAG>");
         p.sendMessage("§c● §7邀請 §f/guild invite <玩家> §8| §7接受 §f/guild accept");
-        p.sendMessage("§7◆ §7資訊 §f/guild info [TAG] §8| §7成員 §f/guild members §8| §7排行 §f/guild top");
+        p.sendMessage("§7◆ §7資訊 §f/guild info [TAG] §8| §7等級 §f/guild level §8| §7成員 §f/guild members §8| §7排行 §f/guild top");
         p.sendMessage("§6$ §7錢包 §f/guild bank [金額] [withdraw] §8| §7倉庫 §f/guild vault");
         p.sendMessage("§c● §7公會聊天 §f/guild chat [on|off|訊息] §8| §7所有公會 §f/guild list");
         p.sendMessage("§7◆ §7公會設定 §f/guild settings §8| §7個人設定 §f/guild personal");
@@ -433,7 +446,7 @@ public final class GuildCommand implements TabExecutor {
             return List.of("leader","officer","member");
         if (args.length == 2 && args[0].equalsIgnoreCase("personal")) return List.of("chat","invites","notify");
         if (args.length == 3 && args[0].equalsIgnoreCase("personal")) return List.of("on","off");
-        if (args.length == 2 && args[0].equalsIgnoreCase("admin")) return List.of("disband");
+        if (args.length == 2 && args[0].equalsIgnoreCase("admin")) return List.of("reload", "disband");
         if (args.length == 3 && args[0].equalsIgnoreCase("admin") && args[1].equalsIgnoreCase("disband"))
             return plugin.guilds().all().stream().map(Guild::tag).filter(n -> n.toLowerCase().startsWith(args[2].toLowerCase())).toList();
         return List.of();

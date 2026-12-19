@@ -165,7 +165,8 @@ public final class DialogUI implements Listener {
         int cut = card.lastIndexOf("\n" + Theme.SEP);
         String body = card.substring(0, cut) + "\n"
                 + "§7◆ §7盟友 §f" + g.allies().size() + " §8| §7敵對 §f" + g.enemies().size()
-                + " §8| §7戰爭中 §f" + g.wars().size() + "\n" + Theme.SEP;
+                + " §8| §7戰爭中 §f" + g.wars().size() + "\n"
+                + Theme.levelBody(plugin, g) + "\n" + Theme.SEP;
         open(p, Theme.title("公會資訊"), body, null,
                 List.of(button(Theme.BACK_BUTTON, "main")));
     }
@@ -242,7 +243,7 @@ public final class DialogUI implements Listener {
 
     private void showCreate(Player p) {
         List<DialogInput> inputs = List.of(
-                DialogInput.text("name", text("§7公會名稱（英文/數字/底線）")).initial("").maxLength(16).width(200).build(),
+                DialogInput.text("name", text("§7公會名稱（可中文）")).initial("").maxLength(16).width(200).build(),
                 DialogInput.text("tag", text("§7公會標籤 TAG")).initial("").maxLength(5).width(200).build());
         open(p, Theme.title("建立公會"), Theme.noGuildBody(), inputs, List.of(
                 button("§6★ §f建立公會", "create_confirm"),
@@ -268,10 +269,12 @@ public final class DialogUI implements Listener {
     }
 
     private ActionButton button(String label, String id) {
-        return ActionButton.builder(text(label))
+        var builder = ActionButton.builder(text(label))
                 .width(160)
-                .action(DialogAction.customClick(Key.key("guildraid", id), null))
-                .build();
+                .action(DialogAction.customClick(Key.key("guildraid", id), null));
+        String tip = Theme.tooltip(id);
+        if (tip != null) builder.tooltip(text(tip));
+        return builder.build();
     }
 
     private Component text(String legacy) { return LEGACY.deserialize(legacy); }

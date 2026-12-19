@@ -31,6 +31,7 @@ public final class GuildRaidPlugin extends JavaPlugin implements Listener {
 
     @Override public void onEnable() {
         saveDefaultConfig();
+        LevelConfig.install(LevelConfig.load(this));
         guilds = new GuildManager();
         scheduler = new FoliaScheduler(this);
         sounds = new SoundService(this);
@@ -41,6 +42,7 @@ public final class GuildRaidPlugin extends JavaPlugin implements Listener {
         vaultGui = new VaultGUI(this);
 
         storage.load();
+        guilds.all().forEach(Guild::refreshLevel);
         cleanupExpiredWars();
 
         GuildCommand command = new GuildCommand(this);
@@ -127,14 +129,15 @@ public final class GuildRaidPlugin extends JavaPlugin implements Listener {
         if (killerGuild == null || victimGuild == null || killerGuild == victimGuild) return;
 
         killerGuild.addKill();
-        long xp = getConfig().getLong("settings.xp-per-kill", 25);
-        boolean leveled = killerGuild.addXp(xp);
+        int oldLevel = killerGuild.level();
+        long xp = bonusXp(killerGuild, getConfig().getLong("settings.xp-per-kill", 25));
+        killerGuild.addXp(xp);
         sounds.play(killer, "kill");
 
         War war = guilds.warBetween(killerGuild.id(), victimGuild.id());
         if (war != null) {
             war.score(killerGuild.id(), getConfig().getInt("settings.war-kill-point", 1));
-            killerGuild.addXp(getConfig().getLong("settings.xp-per-war-kill", 50));
+            killerGuild.addXp(bonusXp(killerGuild, getConfig().getLong("settings.xp-per-war-kill", 50)));
             int point = getConfig().getInt("settings.war-kill-point", 1);
             notifyGuild(killerGuild, "§4▲ §f" + killer.getName() + " §7擊殺了 §f" + victim.getName()
                     + " §7（公會戰 §f+" + point + " §7分，比分 §f" + war.scoreOf(killerGuild.id())
@@ -151,9 +154,9 @@ public final class GuildRaidPlugin extends JavaPlugin implements Listener {
         } else {
             notifyGuild(killerGuild, "§c● §f" + killer.getName() + " §7擊殺了 §f" + victim.getName() + " §7（經驗 §f+" + xp + "§7）", "kill");
         }
-        if (leveled) {
-            sounds.play(killer, "level-up");
-            notifyGuild(killerGuild, "§6★ §7公會等級提升至 §fLv." + killerGuild.level() + "§7！成員上限 §f" + maxMembers(killerGuild) + " §7人。", "level-up");
+        if (killerGuild.level() > oldLevel) {
+            sounds.playLevelUp(killer);
+            notifyGuild(killerGuild, Theme.levelUpText(this, killerGuild, oldLevel), "level-up");
         }
         queueSave();
     }
@@ -166,8 +169,19 @@ public final class GuildRaidPlugin extends JavaPlugin implements Listener {
                 + " §7（Lv." + g.level() + "），輸入 §f/guild §7開啟面板。")));
     }
 
-    public int maxMembers(Guild g) {
-        return g.maxMembers(getConfig().getInt("settings.max-members-base", 8), getConfig().getInt("settings.max-members-per-level", 2));
+    public int maxMembers(Guild g) { return g.maxMembers(); }
+
+    /** 套用等級經驗加成（level.yml xp-bonus-percent）。 */
+    public long bonusXp(Guild g, long base) {
+        int percent = g.levelDef().xpBonusPercent();
+        return percent <= 0 ? base : base + base * percent / 100L;
+    }
+
+    /** 重新載入 config.yml 與 level.yml，並依新門檻重算所有公會等級。 */
+    public void reloadAll() {
+        reloadConfig();
+        LevelConfig.install(LevelConfig.load(this));
+        guilds.all().forEach(Guild::refreshLevel);
     }
     public int countWars(UUID guildId) {
         return (int) guilds.activeWars().stream().filter(w -> w.active() && w.contains(guildId)).count();
@@ -255,8 +269,8 @@ public final class GuildRaidPlugin extends JavaPlugin implements Listener {
         if (name != null && !name.isBlank() && !name.equals(g.name())) {
             int min = getConfig().getInt("settings.min-name-length", 3);
             int max = getConfig().getInt("settings.max-name-length", 16);
-            if (!name.matches("[A-Za-z0-9_-]+") || name.length() < min || name.length() > max)
-                return "公會名稱格式錯誤（" + min + "–" + max + " 字，英文、數字、底線、連字號）。";
+            if (!name.matches("[A-Za-z0-9_\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff-]+") || name.length() < min || name.length() > max)
+                return "公會名稱格式錯誤（" + min + "–" + max + " 字，中文、英文、數字、底線、連字號）。";
             Guild clash = guilds.byName(name);
             if (clash != null && clash != g) return "公會名稱已被使用。";
             g.setName(name);
@@ -265,8 +279,8 @@ public final class GuildRaidPlugin extends JavaPlugin implements Listener {
             String upper = tag.toUpperCase();
             int min = getConfig().getInt("settings.min-tag-length", 2);
             int max = getConfig().getInt("settings.max-tag-length", 5);
-            if (!upper.matches("[A-Za-z0-9]+") || upper.length() < min || upper.length() > max)
-                return "公會標籤格式錯誤（" + min + "–" + max + " 字，英文與數字）。";
+            if (!upper.matches("[A-Za-z0-9\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+") || upper.length() < min || upper.length() > max)
+                return "公會標籤格式錯誤（" + min + "–" + max + " 字，中文、英文與數字）。";
             Guild clash = guilds.byName(upper);
             if (clash != null && clash != g) return "公會標籤已被使用。";
             g.setTag(upper);
@@ -284,6 +298,9 @@ public final class GuildRaidPlugin extends JavaPlugin implements Listener {
         if (!getConfig().getBoolean("bank.enabled", true)) return "公會錢包目前未啟用。";
         if (economy == null || !economy.available()) return "伺服器經濟系統未啟用。";
         if (!Double.isFinite(amount) || amount <= 0) return "金額必須是大於 0 的數字。";
+        double limit = g.levelDef().bankLimit();
+        if (limit >= 0 && g.bank() + amount > limit)
+            return "公會銀行已達 Lv." + g.level() + " 上限 §6" + money(limit) + "§c（升級可提高上限）。";
         if (!economy.withdraw(p, amount)) return "你的個人餘額不足。";
         g.addBank(amount);
         saveAsync();
@@ -385,7 +402,7 @@ public final class GuildRaidPlugin extends JavaPlugin implements Listener {
             };
             return switch (params.toLowerCase()) {
                 case "name" -> g.name(); case "tag" -> g.tag(); case "level" -> String.valueOf(g.level()); case "kills" -> String.valueOf(g.kills());
-                case "deaths" -> String.valueOf(g.deaths()); case "kd" -> String.format("%.2f", g.kd()); case "members" -> String.valueOf(g.members().size()); case "xp" -> String.valueOf(g.xp()); case "bank" -> String.format("%.2f", g.bank()); case "raid_score" -> String.valueOf(g.raidScore()); case "war_wins" -> String.valueOf(g.warWins()); case "war_losses" -> String.valueOf(g.warLosses()); default -> null;
+                case "deaths" -> String.valueOf(g.deaths()); case "kd" -> String.format("%.2f", g.kd()); case "members" -> String.valueOf(g.members().size()); case "xp" -> String.valueOf(g.xp()); case "bank" -> String.format("%.2f", g.bank()); case "raid_score" -> String.valueOf(g.raidScore()); case "max_members" -> String.valueOf(g.maxMembers()); case "warehouse_pages" -> String.valueOf(g.levelDef().warehousePages()); case "bank_limit" -> g.levelDef().bankUnlimited() ? "-1" : String.format("%.2f", g.levelDef().bankLimit()); case "xp_to_next" -> String.valueOf(g.xpToNextLevel()); case "war_wins" -> String.valueOf(g.warWins()); case "war_losses" -> String.valueOf(g.warLosses()); default -> null;
             };
         }
     }

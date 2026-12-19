@@ -273,7 +273,8 @@ public final class BedrockForms {
         int cut = card.lastIndexOf("\n" + Theme.SEP);
         String body = card.substring(0, cut) + "\n"
                 + "§7◆ §7盟友 §f" + g.allies().size() + " §8| §7敵對 §f" + g.enemies().size()
-                + " §8| §7戰爭中 §f" + g.wars().size() + "\n" + Theme.SEP;
+                + " §8| §7戰爭中 §f" + g.wars().size() + "\n"
+                + Theme.levelBody(plugin, g) + "\n" + Theme.SEP;
         simple(p, "公會資訊", body);
     }
 
@@ -371,7 +372,7 @@ public final class BedrockForms {
     private void showCreate(Player p) {
         CustomForm f = CustomForm.builder()
                 .title(Theme.title("建立公會"))
-                .input("§7公會名稱（英文/數字/底線）", "名稱", "")
+                .input("§7公會名稱（可中文）", "名稱", "")
                 .input("§7公會標籤 TAG", "TAG", "")
                 .validResultHandler(r -> plugin.scheduler().entity(p, () -> {
                     String name = r.asInput(0).trim();
