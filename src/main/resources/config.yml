@@ -6,10 +6,9 @@ settings:
   war-kill-point: 1
   war-win-points: 50
   war-duration-minutes: 60
-  max-active-wars: 3
+  # 同時公會戰上限改由 level.yml war-limit 依等級決定
   invite-timeout-seconds: 120
-  max-members-base: 8
-  max-members-per-level: 2
+  # 成員上限、倉庫頁數、銀行上限等改由 level.yml 依等級自定義
   min-name-length: 3
   max-name-length: 16
   min-tag-length: 2
@@ -27,8 +26,7 @@ bank:
   withdraw-rank: OFFICER
 warehouse:
   enabled: true
-  # 公會倉庫頁數（每頁 45 格）
-  pages: 3
+  # 倉庫頁數改由 level.yml warehouse-pages 依等級決定（每頁 45 格）
   # 新公會預設的倉庫存取職位（之後可在公會設定裡改）
   default-rank: MEMBER
 sounds:
