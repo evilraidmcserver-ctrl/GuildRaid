@@ -1,5 +1,5 @@
 name: GuildRaid
-version: '2.2.0'
+version: '2.3.1'
 main: tw.tsukieru.guildraid.GuildRaidPlugin
 api-version: '26.2'
 folia-supported: true
@@ -9,7 +9,7 @@ commands:
   guild:
     description: 開啟公會面板或管理你的公會。
     aliases: [g, guilds]
-    usage: /guild <menu|create|invite|accept|leave|disband|kick|promote|demote|transfer|info|members|list|top|bank|vault|chat|settings|personal|ally|unally|relations|war|unwar|warinfo|forfeit|admin>
+    usage: /guild <menu|create|invite|accept|leave|disband|kick|promote|demote|transfer|info|level|members|list|top|bank|vault|chat|settings|personal|ally|unally|relations|war|unwar|warinfo|forfeit|admin>
 permissions:
   guildraid.use:
     description: 使用公會系統。
