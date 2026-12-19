@@ -1,32 +1,35 @@
-# GuildRaid 2.0.0
+# GuildRaid 2.2.0
 
-A polished Guild / War system for anarchy-style Minecraft raid servers.
+為抄家伺服器設計的公會 / 公會戰系統，Java + Bedrock 跨平台。
 
-## UI
-- Java Edition: native Paper 26.2 Dialog dashboard.
-- Bedrock Edition: Floodgate/Cumulus SimpleForm dashboard.
-- Sound feedback for open/click/success/error/invite/kill/war/level-up/leave.
+## 介面
+- Java 版：原生 Paper 26.2 Dialog 公會面板。
+- 基岩版：Floodgate/Cumulus 表單面板，與 Java 版共用同一套文案與排版。
+- 全繁體中文、EVIL RAID 黑紅金配色（§4/§c/§6/§f/§7/§8），統一前綴 `[公會]`。
+- 符號只用基岩版能正常顯示的 ◆ ▲ ● ★ $。
+- 開啟 / 點擊 / 成功 / 錯誤 / 邀請 / 擊殺 / 宣戰 / 升級 / 離開皆有音效回饋。
 
-## Gameplay
-- Guild create / invite / accept / leave / kick / promote / demote / transfer.
-- Guild level + XP + member cap scaling.
-- Raid Score ranking.
-- Guild K/D + War W/L + win rate.
-- Guild Bank using Vault economy.
-- Ally / Enemy diplomacy.
-- Guild War with kill points and configurable score target/time limit.
-- Automatic war resolution on timeout or score cap.
-- Friendly-fire protection.
-- PlaceholderAPI placeholders.
+## 玩法
+- 公會建立 / 邀請 / 接受 / 離開 / 解散 / 踢人 / 升職 / 降職 / 轉讓會長。
+- 公會等級 + 經驗，成員上限隨等級成長。
+- 抄家分數排行（擊殺 ×3 + 公會戰勝場 ×100 + 等級 ×10）。
+- 公會 K/D、公會戰勝敗與勝率。
+- 公會錢包（Vault 經濟，提領職位可在公會設定調整）。
+- 公會倉庫：多頁共用箱子 GUI（每頁 45 格，頁數與存取職位可設定），物品存資料庫。
+- 公會設定：名稱、標籤、友軍保護、提領/倉庫職位（會長/副會長）。
+- 公會聊天 on/off 頻道模式、個人設定（聊天/邀請/通知）。
+- 主選單入口：倉庫、公會玩家（點成員管理）、公會設定、公會錢包、公會聊天、公會資訊、查看所有公會（分頁）、排行榜、公會戰、外交、個人設定、解散公會。
+- 盟友 / 敵對外交關係。
+- 公會戰：擊殺計分，目標分數與時間上限可設定，逾時或達標自動結算。
+- 同公會友軍傷害保護（可設定）。
+- PlaceholderAPI 變數（`%guildraid_*%`）。
 
-## Database
-Only two database modes are supported:
+## 資料庫
+只支援兩種模式：
 - SQLite
-- MySQL / MariaDB through MySQL Connector/J
+- MySQL / MariaDB（透過 MySQL Connector/J）
 
-Drivers are declared with Paper's `libraries` support and are NOT shaded into the plugin JAR.
+驅動以 Paper 的 `libraries` 宣告，不打包進插件 JAR。
 
-## Build
-Requires Java 25 and Gradle. `./gradlew build` produces `build/libs/GuildRaid-2.0.0.jar`.
-
-The supplied environment did not contain Java 25/Gradle, so the final JAR was not falsely represented as locally compiled here.
+## 建置
+需要 Java 25 與 Gradle，`./gradlew build` 產出 `build/libs/GuildRaid-2.2.0.jar`。
