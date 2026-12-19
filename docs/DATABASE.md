@@ -1,6 +1,6 @@
 # Database notes
 
-GuildRaid 2.0.0 only supports SQLite and MySQL-compatible servers.
+GuildRaid 2.2.0 only supports SQLite and MySQL-compatible servers.
 
 SQLite is the default and stores the database in the plugin data folder.
 MySQL configuration lives in `config.yml` under `database.mysql`.
