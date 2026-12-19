@@ -11,6 +11,8 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import io.papermc.paper.event.player.AsyncChatEvent;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.util.UUID;
@@ -24,6 +26,7 @@ public final class GuildRaidPlugin extends JavaPlugin implements Listener {
     private EconomyService economy;
     private BedrockForms forms;
     private DialogUI dialog;
+    private VaultGUI vaultGui;
     private final AtomicBoolean saveQueued = new AtomicBoolean(false);
 
     @Override public void onEnable() {
@@ -35,6 +38,7 @@ public final class GuildRaidPlugin extends JavaPlugin implements Listener {
         economy = new EconomyService(this);
         forms = new BedrockForms(this);
         dialog = new DialogUI(this);
+        vaultGui = new VaultGUI(this);
 
         storage.load();
         cleanupExpiredWars();
@@ -48,14 +52,15 @@ public final class GuildRaidPlugin extends JavaPlugin implements Listener {
 
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getPluginManager().registerEvents(dialog, this);
+        getServer().getPluginManager().registerEvents(vaultGui, this);
 
         if (Bukkit.getPluginManager().getPlugin("PlaceholderAPI") != null) {
             new GuildExpansion(this).register();
-            getLogger().info("PlaceholderAPI expansion registered.");
+            getLogger().info("PlaceholderAPI 擴充已註冊。");
         }
 
         scheduleWarWatcher();
-        getLogger().info("GuildRaid 2.0.0 enabled for Paper/Folia 26.2 using " + storage.type() + ".");
+        getLogger().info("GuildRaid " + getDescription().getVersion() + " 已啟用（Paper/Folia 26.2，資料庫：" + storage.type() + "）。");
     }
 
     @Override public void onDisable() {
@@ -75,12 +80,21 @@ public final class GuildRaidPlugin extends JavaPlugin implements Listener {
             if (war.active() && war.endsAt() <= now) {
                 Guild a = guilds.get(war.first());
                 Guild b = guilds.get(war.second());
+                int aScore = war.firstScore(), bScore = war.secondScore();
                 guilds.endWar(war);
-                if (a != null) notifyGuild(a, "§c與 §f" + (b == null ? "?" : b.tag()) + " §c的戰爭已結束。", "war");
-                if (b != null) notifyGuild(b, "§c與 §f" + (a == null ? "?" : a.tag()) + " §c的戰爭已結束。", "war");
+                if (a != null) notifyGuild(a, warEndText(b, aScore, bScore), "war");
+                if (b != null) notifyGuild(b, warEndText(a, bScore, aScore), "war");
                 queueSave();
             }
         }
+    }
+
+    private String warEndText(Guild opponent, int mine, int theirs) {
+        String vs = "§8[§c" + (opponent == null ? "?" : opponent.tag()) + "§8]";
+        String score = "§7（比分 §f" + mine + " §8- §f" + theirs + "§7）";
+        if (mine > theirs) return "§6★ §7與 " + vs + " §7的公會戰結束，你們 §f獲勝" + score + "。";
+        if (mine < theirs) return "§4▲ §7與 " + vs + " §7的公會戰結束，你們 §f落敗" + score + "。";
+        return "§7◆ §7與 " + vs + " §7的公會戰結束，雙方 §f平手" + score + "。";
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -92,7 +106,7 @@ public final class GuildRaidPlugin extends JavaPlugin implements Listener {
         if (attacker == null || attacker.getUniqueId().equals(victim.getUniqueId())) return;
         Guild a = guilds.byPlayer(attacker.getUniqueId());
         Guild v = guilds.byPlayer(victim.getUniqueId());
-        if (a != null && a == v && !getConfig().getBoolean("settings.friendly-fire", false)) {
+        if (a != null && a == v && a.friendlyFireProtection()) {
             event.setCancelled(true);
             sounds.play(attacker, "error");
         }
@@ -121,20 +135,25 @@ public final class GuildRaidPlugin extends JavaPlugin implements Listener {
         if (war != null) {
             war.score(killerGuild.id(), getConfig().getInt("settings.war-kill-point", 1));
             killerGuild.addXp(getConfig().getLong("settings.xp-per-war-kill", 50));
-            notifyGuild(killerGuild, "§c⚔ §f" + killer.getName() + " §c擊殺了 §f" + victim.getName() + " §c(+" + getConfig().getInt("settings.war-kill-point", 1) + " War Point)", "kill");
-            notifyGuild(victimGuild, "§4⚔ §f" + victim.getName() + " §4被 §f" + killer.getName() + " §4擊殺。", "kill");
+            int point = getConfig().getInt("settings.war-kill-point", 1);
+            notifyGuild(killerGuild, "§4▲ §f" + killer.getName() + " §7擊殺了 §f" + victim.getName()
+                    + " §7（公會戰 §f+" + point + " §7分，比分 §f" + war.scoreOf(killerGuild.id())
+                    + " §8- §f" + war.enemyScoreOf(killerGuild.id()) + "§7）", "kill");
+            notifyGuild(victimGuild, "§4▲ §f" + victim.getName() + " §7被 §f" + killer.getName()
+                    + " §7擊殺（比分 §f" + war.scoreOf(victimGuild.id())
+                    + " §8- §f" + war.enemyScoreOf(victimGuild.id()) + "§7）。", "kill");
             if (war.scoreOf(killerGuild.id()) >= getConfig().getInt("settings.war-win-points", 50)) {
                 Guild opponent = guilds.get(war.opponent(killerGuild.id()));
                 guilds.endWar(war);
-                notifyGuild(killerGuild, "§6War 勝利！ §f" + (opponent == null ? "?" : opponent.tag()) + " §6已被擊敗。", "war");
-                if (opponent != null) notifyGuild(opponent, "§4War 失敗。 §f" + killerGuild.tag() + " §4取得勝利。", "war");
+                notifyGuild(killerGuild, "§6★ §7公會戰勝利！已擊敗 §8[§c" + (opponent == null ? "?" : opponent.tag()) + "§8]§7。", "war");
+                if (opponent != null) notifyGuild(opponent, "§4▲ §7公會戰落敗，§8[§c" + killerGuild.tag() + "§8] §7取得勝利。", "war");
             }
         } else {
-            notifyGuild(killerGuild, "§a⚔ §f" + killer.getName() + " §a擊殺了 §f" + victim.getName() + " §7(Win +" + xp + " XP)", "kill");
+            notifyGuild(killerGuild, "§c● §f" + killer.getName() + " §7擊殺了 §f" + victim.getName() + " §7（經驗 §f+" + xp + "§7）", "kill");
         }
         if (leveled) {
             sounds.play(killer, "level-up");
-            notifyGuild(killerGuild, "§e★ §fGuild 等級提升至 §6Lv." + killerGuild.level() + "§f！", "level-up");
+            notifyGuild(killerGuild, "§6★ §7公會等級提升至 §fLv." + killerGuild.level() + "§7！成員上限 §f" + maxMembers(killerGuild) + " §7人。", "level-up");
         }
         queueSave();
     }
@@ -143,7 +162,8 @@ public final class GuildRaidPlugin extends JavaPlugin implements Listener {
     public void onJoin(PlayerJoinEvent event) {
         Player p = event.getPlayer();
         Guild g = guilds.byPlayer(p.getUniqueId());
-        if (g != null) scheduler.entity(p, () -> p.sendMessage(msg("你目前在 Guild 「" + g.tag() + "」 Lv." + g.level() + "，輸入 /guild menu 開啟面板。")));
+        if (g != null) scheduler.entity(p, () -> p.sendMessage(msg("§6★ §7你在公會 §8[§c" + g.tag() + "§8] §f" + g.name()
+                + " §7（Lv." + g.level() + "），輸入 §f/guild §7開啟面板。")));
     }
 
     public int maxMembers(Guild g) {
@@ -173,13 +193,13 @@ public final class GuildRaidPlugin extends JavaPlugin implements Listener {
     }
 
     public String msg(String text) {
-        return getConfig().getString("messages.prefix", "") + text;
+        return getConfig().getString("messages.prefix", Theme.PREFIX) + text;
     }
 
     public void notifyGuild(Guild guild, String message, String soundKey) {
         for (UUID id : guild.members().keySet()) {
             Player p = Bukkit.getPlayer(id);
-            if (p == null) continue;
+            if (p == null || !guilds.settings(id).notifications()) continue;
             scheduler.entity(p, () -> {
                 p.sendMessage(msg(message));
                 if (soundKey != null) sounds.play(p, soundKey);
@@ -187,16 +207,167 @@ public final class GuildRaidPlugin extends JavaPlugin implements Listener {
         }
     }
 
+    public VaultGUI vaultGui() { return vaultGui; }
+    public DialogUI dialog() { return dialog; }
+    public PlayerSettings settings(Player p) { return guilds.settings(p.getUniqueId()); }
+
+    public String offlineName(UUID id) {
+        String name = Bukkit.getOfflinePlayer(id).getName();
+        return name != null ? name : id.toString().substring(0, 8);
+    }
+
+    public boolean isBedrock(Player p) {
+        return getConfig().getBoolean("ui.use-bedrock-forms", true) && forms.isBedrock(p);
+    }
+
+    /** 公會聊天：開啟模式時聊天只送公會成員。 */
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onGuildChat(AsyncChatEvent event) {
+        Player p = event.getPlayer();
+        if (!settings(p).guildChat()) return;
+        Guild g = guilds.byPlayer(p.getUniqueId());
+        if (g == null) return;
+        event.setCancelled(true);
+        String text = PlainTextComponentSerializer.plainText().serialize(event.message());
+        sendGuildChat(p, g, text);
+    }
+
+    public void sendGuildChat(Player p, Guild g, String text) {
+        String line = "§8[§6公會聊天§8] §8[§c" + g.tag() + "§8] §f" + p.getName() + " §8: §f" + text;
+        for (UUID id : g.members().keySet()) {
+            Player member = Bukkit.getPlayer(id);
+            if (member != null) scheduler.entity(member, () -> member.sendMessage(line));
+        }
+    }
+
+    public void setGuildChat(Player p, boolean on) {
+        settings(p).setGuildChat(on);
+        saveAsync();
+        p.sendMessage(msg(on ? "§6★ §7公會聊天已 §6開啟§7，聊天只會送給公會成員（§f/guild chat off §7關閉）。"
+                : "§7◆ §7公會聊天已 §f關閉§7，回到公開聊天。"));
+        sounds.play(p, "click");
+    }
+
+    /** 套用公會設定；回傳錯誤訊息，成功回傳 null。 */
+    public String applyGuildSettings(Player p, Guild g, String name, String tag,
+                                     boolean friendlyFireProtection, Guild.Rank withdrawRank, Guild.Rank vaultRank) {
+        if (!g.canManage(p.getUniqueId())) return "只有會長或副會長可以修改公會設定。";
+        if (name != null && !name.isBlank() && !name.equals(g.name())) {
+            int min = getConfig().getInt("settings.min-name-length", 3);
+            int max = getConfig().getInt("settings.max-name-length", 16);
+            if (!name.matches("[A-Za-z0-9_-]+") || name.length() < min || name.length() > max)
+                return "公會名稱格式錯誤（" + min + "–" + max + " 字，英文、數字、底線、連字號）。";
+            Guild clash = guilds.byName(name);
+            if (clash != null && clash != g) return "公會名稱已被使用。";
+            g.setName(name);
+        }
+        if (tag != null && !tag.isBlank() && !tag.equalsIgnoreCase(g.tag())) {
+            String upper = tag.toUpperCase();
+            int min = getConfig().getInt("settings.min-tag-length", 2);
+            int max = getConfig().getInt("settings.max-tag-length", 5);
+            if (!upper.matches("[A-Za-z0-9]+") || upper.length() < min || upper.length() > max)
+                return "公會標籤格式錯誤（" + min + "–" + max + " 字，英文與數字）。";
+            Guild clash = guilds.byName(upper);
+            if (clash != null && clash != g) return "公會標籤已被使用。";
+            g.setTag(upper);
+        }
+        g.setFriendlyFireProtection(friendlyFireProtection);
+        g.setWithdrawRank(withdrawRank);
+        g.setVaultRank(vaultRank);
+        saveAsync();
+        notifyGuild(g, "§7◆ §f" + p.getName() + " §7更新了公會設定。", null);
+        return null;
+    }
+
+    /** 錢包存入；回傳錯誤訊息，成功回傳 null。 */
+    public String bankDeposit(Player p, Guild g, double amount) {
+        if (!getConfig().getBoolean("bank.enabled", true)) return "公會錢包目前未啟用。";
+        if (economy == null || !economy.available()) return "伺服器經濟系統未啟用。";
+        if (!Double.isFinite(amount) || amount <= 0) return "金額必須是大於 0 的數字。";
+        if (!economy.withdraw(p, amount)) return "你的個人餘額不足。";
+        g.addBank(amount);
+        saveAsync();
+        sounds.play(p, "bank");
+        return null;
+    }
+
+    /** 錢包提領；回傳錯誤訊息，成功回傳 null。 */
+    public String bankWithdraw(Player p, Guild g, double amount) {
+        if (!getConfig().getBoolean("bank.enabled", true)) return "公會錢包目前未啟用。";
+        if (economy == null || !economy.available()) return "伺服器經濟系統未啟用。";
+        if (!Double.isFinite(amount) || amount <= 0) return "金額必須是大於 0 的數字。";
+        if (!g.canWithdraw(p.getUniqueId())) return "你沒有提領權限（需" + Theme.rankName(g.withdrawRank()) + "以上）。";
+        double min = getConfig().getDouble("settings.bank-withdraw-min", 1.0);
+        if (amount < min) return "最低提領金額為 §6" + money(min) + "§c。";
+        if (g.bank() < amount) return "公會錢包餘額不足（目前 §6" + money(g.bank()) + "§c）。";
+        if (!economy.deposit(p, amount)) return "提領失敗，請稍後再試。";
+        g.addBank(-amount);
+        saveAsync();
+        sounds.play(p, "bank");
+        return null;
+    }
+
+    /** 成員管理（踢出/升職/降職/轉讓，支援離線成員）；回傳錯誤訊息，成功回傳 null。 */
+    public String memberManage(Player actor, Guild g, UUID targetId, String action) {
+        if (!g.isMember(targetId)) return "對方不是公會成員。";
+        if (targetId.equals(actor.getUniqueId())) return "不能對自己執行此操作。";
+        if (g.isLeader(targetId)) return "不能對會長執行此操作。";
+        String targetName = offlineName(targetId);
+        Player online = Bukkit.getPlayer(targetId);
+        boolean changed;
+        String notice;
+        switch (action) {
+            case "kick" -> {
+                if (!g.canManage(actor.getUniqueId())) return "只有會長或副會長可以踢出成員。";
+                changed = guilds.removeMember(g, targetId);
+                notice = "§4▲ §7你已被踢出公會 §8[§c" + g.tag() + "§8]§7。";
+            }
+            case "promote" -> {
+                if (!g.isLeader(actor.getUniqueId())) return "只有會長可以升職。";
+                changed = guilds.promote(g, targetId);
+                notice = "§6★ §7你已被升為 §f副會長§7。";
+                if (!changed) return "升職失敗：對方必須是一般成員。";
+            }
+            case "demote" -> {
+                if (!g.isLeader(actor.getUniqueId())) return "只有會長可以降職。";
+                changed = guilds.demote(g, targetId);
+                notice = "§7◆ §7你的職位已被調整為 §f成員§7。";
+                if (!changed) return "降職失敗：對方必須是副會長。";
+            }
+            case "transfer" -> {
+                if (!g.isLeader(actor.getUniqueId())) return "只有會長可以轉讓。";
+                changed = guilds.transfer(g, targetId);
+                notice = "§6★ §7你已成為公會 §8[§c" + g.tag() + "§8] §7的會長。";
+            }
+            default -> { return "未知操作。"; }
+        }
+        if (!changed) return "操作失敗。";
+        saveAsync();
+        sounds.play(actor, "success");
+        if (online != null) scheduler.entity(online, () -> online.sendMessage(msg(notice)));
+        if (action.equals("transfer")) notifyGuild(g, "§6★ §7會長已轉讓給 §f" + targetName + "§7。", null);
+        return null;
+    }
+
+    /** 解散公會（會長限定由呼叫端檢查）；通知成員並關閉倉庫。 */
+    public void disbandGuild(Guild g) {
+        notifyGuild(g, "§4▲ §7公會 §8[§c" + g.tag() + "§8] §f" + g.name() + " §7已被解散。", null);
+        vaultGui.closeAll(g.id());
+        guilds.remove(g);
+        saveAsync();
+    }
+
     public void ui(Player p) {
-        if (getConfig().getBoolean("ui.use-bedrock-forms", true) && forms.isBedrock(p)) {
-            forms.showMain(p);
-            return;
-        }
-        if (getConfig().getBoolean("ui.use-dialog", true)) {
-            dialog.show(p);
-            return;
-        }
-        p.sendMessage(msg("請使用 /guild info。"));
+        if (isBedrock(p)) { forms.showMain(p); return; }
+        if (getConfig().getBoolean("ui.use-dialog", true)) { dialog.showMain(p); return; }
+        p.sendMessage(msg("輸入 §f/guild info §7查看公會資訊。"));
+    }
+
+    /** 子畫面路由：基岩表單 / Java Dialog 一致入口。 */
+    public void uiScreen(Player p, String screen) {
+        if (isBedrock(p)) { forms.showScreen(p, screen); return; }
+        if (getConfig().getBoolean("ui.use-dialog", true)) { dialog.showScreen(p, screen); return; }
+        p.sendMessage(msg("輸入 §f/guild help §7查看指令。"));
     }
 
     public static final class GuildExpansion extends PlaceholderExpansion {

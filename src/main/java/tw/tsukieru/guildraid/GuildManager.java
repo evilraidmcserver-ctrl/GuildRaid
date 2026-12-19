@@ -16,6 +16,11 @@ public final class GuildManager {
     private final Map<UUID, UUID> playerGuild = new ConcurrentHashMap<>();
     private final Map<UUID, PendingInvite> invites = new ConcurrentHashMap<>();
     private final Map<UUID, War> wars = new ConcurrentHashMap<>();
+    private final Map<UUID, PlayerSettings> playerSettings = new ConcurrentHashMap<>();
+
+    public PlayerSettings settings(UUID player) { return playerSettings.computeIfAbsent(player, PlayerSettings::new); }
+    public Collection<PlayerSettings> allSettings() { return playerSettings.values(); }
+    public void putLoadedSettings(PlayerSettings ps) { playerSettings.put(ps.playerId(), ps); }
 
     public Collection<Guild> all() { return guilds.values(); }
     public Guild get(UUID id) { return guilds.get(id); }
@@ -36,10 +41,16 @@ public final class GuildManager {
     public boolean removeMember(Guild g, UUID player) { if (!g.isMember(player) || g.isLeader(player)) return false; g.members().remove(player); playerGuild.remove(player); return true; }
     public void invite(UUID player, Guild g, long timeoutMs) { invites.put(player, new PendingInvite(g.id(), System.currentTimeMillis() + timeoutMs)); }
     public Guild consumeInvite(UUID player) { PendingInvite invite = invites.remove(player); if (invite == null || invite.expiresAt() < System.currentTimeMillis()) return null; return get(invite.guildId()); }
+    public java.util.List<java.util.Map.Entry<UUID, Guild.Rank>> sortedMembers(Guild g) {
+        java.util.List<java.util.Map.Entry<UUID, Guild.Rank>> list = new ArrayList<>(g.members().entrySet());
+        list.sort(Comparator.comparingInt((java.util.Map.Entry<UUID, Guild.Rank> e) -> e.getValue().ordinal())
+                .thenComparing(e -> org.bukkit.Bukkit.getPlayer(e.getKey()) == null));
+        return list;
+    }
     public int pendingInviteCount() { return invites.size(); }
     public boolean promote(Guild g, UUID player) { if (g.rank(player) != Guild.Rank.MEMBER) return false; g.members().put(player, Guild.Rank.OFFICER); return true; }
     public boolean demote(Guild g, UUID player) { if (g.rank(player) != Guild.Rank.OFFICER) return false; g.members().put(player, Guild.Rank.MEMBER); return true; }
-    public boolean transfer(Guild g, UUID player) { if (!g.isMember(player)) return false; UUID old = g.leader(); g.members().put(old, Guild.Rank.MEMBER); g.members().put(player, Guild.Rank.LEADER); return true; }
+    public boolean transfer(Guild g, UUID player) { if (!g.isMember(player)) return false; UUID old = g.leader(); g.members().put(old, Guild.Rank.MEMBER); g.members().put(player, Guild.Rank.LEADER); g.setLeader(player); return true; }
     public War warForGuild(UUID guildId) { for (War war : wars.values()) if (war.active() && war.contains(guildId)) return war; return null; }
     public War warBetween(UUID a, UUID b) { for (War war : wars.values()) if (war.active() && ((war.first().equals(a) && war.second().equals(b)) || (war.first().equals(b) && war.second().equals(a)))) return war; return null; }
     public List<War> activeWars() { return wars.values().stream().filter(War::active).toList(); }
@@ -63,6 +74,7 @@ public final class GuildManager {
         m.put("id", g.id().toString()); m.put("name", g.name()); m.put("tag", g.tag()); m.put("leader", g.leader().toString());
         Map<String, String> members = new LinkedHashMap<>(); g.members().forEach((u, r) -> members.put(u.toString(), r.name())); m.put("members", members);
         m.put("allies", g.allies().stream().map(UUID::toString).toList()); m.put("enemies", g.enemies().stream().map(UUID::toString).toList()); m.put("wars", g.wars().stream().map(UUID::toString).toList());
+        m.put("friendly-fire-protection", g.friendlyFireProtection()); m.put("withdraw-rank", g.withdrawRank().name()); m.put("vault-rank", g.vaultRank().name());
         m.put("xp", g.xp()); m.put("level", g.level()); m.put("kills", g.kills()); m.put("deaths", g.deaths()); m.put("war-wins", g.warWins()); m.put("war-losses", g.warLosses()); m.put("bank", g.bank());
         return m;
     }
@@ -75,6 +87,9 @@ public final class GuildManager {
             Object rawMembers = m.get("members"); if (rawMembers instanceof Map<?, ?> members) members.forEach((k,v) -> { try { g.members().put(UUID.fromString(String.valueOf(k)), Guild.Rank.valueOf(String.valueOf(v))); } catch (Exception ignored) {} });
             g.members().put(g.leader(), Guild.Rank.LEADER); for (UUID u : g.members().keySet()) playerGuild.put(u, id);
             parseSet(m.get("allies"), g.allies()); parseSet(m.get("enemies"), g.enemies()); parseSet(m.get("wars"), g.wars()); g.setXp(longNum(m.get("xp"))); g.setLevel(intNum(m.get("level"))); g.setKills(longNum(m.get("kills"))); g.setDeaths(longNum(m.get("deaths"))); g.setWarWins(intNum(m.get("war-wins"))); g.setWarLosses(intNum(m.get("war-losses"))); g.setBank(doubleNum(m.get("bank")));
+            g.setFriendlyFireProtection(bool(m.get("friendly-fire-protection"), true));
+            try { g.setWithdrawRank(Guild.Rank.valueOf(String.valueOf(m.get("withdraw-rank")))); } catch (Exception ignored) {}
+            try { g.setVaultRank(Guild.Rank.valueOf(String.valueOf(m.get("vault-rank")))); } catch (Exception ignored) {}
             guilds.put(id, g);
         } catch (Exception ignored) {}
     }
@@ -82,7 +97,7 @@ public final class GuildManager {
     public void putLoaded(Guild guild) { guilds.put(guild.id(), guild); }
     public void linkLoadedPlayer(UUID player, UUID guildId) { playerGuild.put(player, guildId); }
     public void putLoadedWar(War war) { wars.put(war.id(), war); }
-    public void clear() { guilds.clear(); playerGuild.clear(); invites.clear(); wars.clear(); }
+    public void clear() { guilds.clear(); playerGuild.clear(); invites.clear(); wars.clear(); playerSettings.clear(); }
     private static boolean bool(Object o, boolean fallback) { return o instanceof Boolean b ? b : fallback; }
     private static long longNum(Object o) { return o instanceof Number n ? n.longValue() : 0L; }
     private static int intNum(Object o) { return o instanceof Number n ? n.intValue() : 1; }

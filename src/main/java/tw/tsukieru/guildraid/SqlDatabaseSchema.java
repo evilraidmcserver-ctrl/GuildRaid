@@ -15,6 +15,11 @@ final class SqlDatabaseSchema {
             s.executeUpdate("CREATE TABLE IF NOT EXISTS guild_wars (id VARCHAR(36) PRIMARY KEY, first_guild VARCHAR(36) NOT NULL, second_guild VARCHAR(36) NOT NULL, started_at BIGINT NOT NULL, ends_at BIGINT NOT NULL, first_score INT NOT NULL, second_score INT NOT NULL, active BOOLEAN NOT NULL)");
             addColumnIfMissing(c, "guilds", "war_wins", "BIGINT NOT NULL DEFAULT 0");
             addColumnIfMissing(c, "guilds", "war_losses", "BIGINT NOT NULL DEFAULT 0");
+            addColumnIfMissing(c, "guilds", "friendly_fire_protection", "BOOLEAN NOT NULL DEFAULT TRUE");
+            addColumnIfMissing(c, "guilds", "withdraw_rank", "VARCHAR(16) NOT NULL DEFAULT 'OFFICER'");
+            addColumnIfMissing(c, "guilds", "vault_rank", "VARCHAR(16) NOT NULL DEFAULT 'MEMBER'");
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS guild_vault (guild_id VARCHAR(36) NOT NULL, slot INT NOT NULL, item MEDIUMTEXT NOT NULL, PRIMARY KEY (guild_id, slot), FOREIGN KEY (guild_id) REFERENCES guilds(id) ON DELETE CASCADE)");
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS player_settings (player_id VARCHAR(36) PRIMARY KEY, guild_chat BOOLEAN NOT NULL DEFAULT FALSE, accept_invites BOOLEAN NOT NULL DEFAULT TRUE, notifications BOOLEAN NOT NULL DEFAULT TRUE)");
         }
     }
 

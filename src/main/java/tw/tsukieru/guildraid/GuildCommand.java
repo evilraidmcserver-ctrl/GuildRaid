@@ -7,16 +7,17 @@ import org.bukkit.command.TabExecutor;
 import org.bukkit.entity.Player;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 public final class GuildCommand implements TabExecutor {
     private final GuildRaidPlugin plugin;
-    private final String[] subs = {"menu","create","invite","accept","leave","disband","kick","promote","demote","transfer","info","members","top","bank","ally","unally","relations","war","unwar","warinfo","forfeit","admin"};
+    private final String[] subs = {"menu","create","invite","accept","leave","disband","kick","promote","demote","transfer","info","members","players","list","top","bank","wallet","vault","chat","settings","personal","ally","unally","relations","war","unwar","warinfo","forfeit","admin","help"};
     public GuildCommand(GuildRaidPlugin plugin) { this.plugin = plugin; }
 
     @Override public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        if (!(sender instanceof Player p)) { sender.sendMessage("Players only."); return true; }
-        if (!p.hasPermission("guildraid.use")) { p.sendMessage(plugin.msg("你沒有使用 GuildRaid 的權限。")); return true; }
+        if (!(sender instanceof Player p)) { sender.sendMessage("此指令只能由玩家使用。"); return true; }
+        if (!p.hasPermission("guildraid.use")) { fail(p, "你沒有使用公會系統的權限。"); return true; }
         if (args.length == 0 || args[0].equalsIgnoreCase("menu")) { plugin.ui(p); return true; }
         switch (args[0].toLowerCase()) {
             case "create" -> create(p, args);
@@ -29,9 +30,14 @@ public final class GuildCommand implements TabExecutor {
             case "demote" -> memberAction(p, args, "demote");
             case "transfer" -> transfer(p, args);
             case "info" -> info(p, args.length > 1 ? args[1] : null);
-            case "members" -> members(p);
+            case "members", "players" -> members(p);
+            case "list", "all" -> list(p);
             case "top" -> top(p);
-            case "bank" -> bank(p, args);
+            case "bank", "wallet" -> bank(p, args);
+            case "vault", "warehouse", "storage" -> vault(p);
+            case "chat" -> chat(p, args);
+            case "settings" -> settings(p, args);
+            case "personal", "profile" -> personal(p, args);
             case "ally" -> relation(p, args, true);
             case "unally" -> unally(p, args);
             case "relations" -> relations(p);
@@ -46,225 +52,369 @@ public final class GuildCommand implements TabExecutor {
     }
 
     private void create(Player p, String[] a) {
-        if (a.length < 3) { p.sendMessage(plugin.msg("/guild create <名稱> <TAG>")); return; }
-        String name = a[1];
-        String tag = a[2];
         int min = plugin.getConfig().getInt("settings.min-name-length", 3);
         int max = plugin.getConfig().getInt("settings.max-name-length", 16);
         int tagMin = plugin.getConfig().getInt("settings.min-tag-length", 2);
         int tagMax = plugin.getConfig().getInt("settings.max-tag-length", 5);
+        if (a.length < 3) {
+            fail(p, "用法：§f/guild create <名稱> <TAG>");
+            p.sendMessage(plugin.msg("§7名稱 " + min + "–" + max + " 字、TAG " + tagMin + "–" + tagMax
+                    + " 字，僅限英文、數字、底線與連字號。"));
+            return;
+        }
+        String name = a[1];
+        String tag = a[2];
         if (!name.matches("[A-Za-z0-9_-]+") || name.length() < min || name.length() > max || !tag.matches("[A-Za-z0-9]+") || tag.length() < tagMin || tag.length() > tagMax) {
-            fail(p, "Guild 名稱或 TAG 格式錯誤。"); return;
+            fail(p, "公會名稱或 TAG 格式錯誤（名稱 " + min + "–" + max + " 字、TAG " + tagMin + "–" + tagMax + " 字）。"); return;
         }
         double cost = plugin.getConfig().getDouble("settings.create-cost", 0.0);
         if (cost > 0) {
-            if (plugin.economy() == null || !plugin.economy().available()) { fail(p, "伺服器沒有可用的 Vault Economy，無法收取建立費用。"); return; }
-            if (plugin.economy().balance(p) < cost) { fail(p, "建立 Guild 需要 " + plugin.money(cost) + "，你的餘額不足。"); return; }
+            if (plugin.economy() == null || !plugin.economy().available()) { fail(p, "伺服器經濟系統未啟用，無法收取建立費用。"); return; }
+            if (plugin.economy().balance(p) < cost) { fail(p, "建立公會需要 §6" + plugin.money(cost) + "§c，你的餘額不足。"); return; }
             if (!plugin.economy().withdraw(p, cost)) { fail(p, "扣款失敗，請稍後再試。"); return; }
         }
         Guild g = plugin.guilds().create(name, tag.toUpperCase(), p.getUniqueId());
         if (g == null) {
             if (cost > 0) plugin.economy().deposit(p, cost);
-            fail(p, "建立失敗：名稱 / TAG 已被使用，或你已有 Guild。"); return;
+            fail(p, "建立失敗：名稱或 TAG 已被使用，或你已經有公會。"); return;
         }
-        plugin.saveAsync(); ok(p, "Guild 建立成功：" + g.name() + " [" + g.tag() + "]" + (cost > 0 ? "（扣款 " + plugin.money(cost) + "）" : ""));
+        g.setFriendlyFireProtection(!plugin.getConfig().getBoolean("settings.friendly-fire", false));
+        try { g.setWithdrawRank(Guild.Rank.valueOf(plugin.getConfig().getString("bank.withdraw-rank", "OFFICER").toUpperCase())); } catch (Exception ignored) {}
+        try { g.setVaultRank(Guild.Rank.valueOf(plugin.getConfig().getString("warehouse.default-rank", "MEMBER").toUpperCase())); } catch (Exception ignored) {}
+        plugin.saveAsync();
+        ok(p, "公會建立成功：§f" + g.name() + " §8[§c" + g.tag() + "§8]"
+                + (cost > 0 ? " §7（扣款 §6" + plugin.money(cost) + "§7）" : ""));
+        p.sendMessage(plugin.msg("§7輸入 §f/guild §7開啟公會面板，§f/guild invite <玩家> §7邀請成員。"));
     }
 
     private void invite(Player p, String[] a) {
-        Guild g = self(p); if (g == null || !requireManage(p, g) || a.length < 2) return;
+        Guild g = self(p); if (g == null || !requireManage(p, g)) return;
+        if (a.length < 2) { fail(p, "用法：§f/guild invite <玩家>"); return; }
         Player target = Bukkit.getPlayerExact(a[1]);
-        if (target == null) { fail(p, "找不到在線玩家。"); return; }
+        if (target == null) { fail(p, "找不到在線玩家 §f" + a[1] + "§c。"); return; }
         if (target.getUniqueId().equals(p.getUniqueId())) { fail(p, "不能邀請自己。"); return; }
-        if (plugin.guilds().byPlayer(target.getUniqueId()) != null) { fail(p, "對方已經在 Guild。"); return; }
-        if (g.members().size() >= plugin.maxMembers(g)) { fail(p, "Guild 已達成員上限。"); return; }
-        plugin.guilds().invite(target.getUniqueId(), g, plugin.getConfig().getLong("settings.invite-timeout-seconds", 120) * 1000L);
-        target.sendMessage(plugin.msg("你收到 Guild 「" + g.tag() + "」的邀請，輸入 /guild accept。"));
+        if (plugin.guilds().byPlayer(target.getUniqueId()) != null) { fail(p, "對方已經有公會。"); return; }
+        if (!plugin.settings(target).acceptInvites()) { fail(p, "對方已關閉接受公會邀請。"); return; }
+        if (g.members().size() >= plugin.maxMembers(g)) { fail(p, "公會已達成員上限（" + plugin.maxMembers(g) + " 人）。"); return; }
+        long timeoutSeconds = plugin.getConfig().getLong("settings.invite-timeout-seconds", 120);
+        plugin.guilds().invite(target.getUniqueId(), g, timeoutSeconds * 1000L);
+        target.sendMessage(plugin.msg("§6★ §f" + p.getName() + " §7邀請你加入公會 §8[§c" + g.tag() + "§8] §f" + g.name() + "§7。"));
+        target.sendMessage(plugin.msg("§7輸入 §f/guild accept §7接受邀請（" + timeoutSeconds + " 秒內有效）。"));
         plugin.sounds().play(target, "invite"); plugin.sounds().play(p, "click");
-        ok(p, "已邀請 " + target.getName() + "。", false);
+        ok(p, "已邀請 §f" + target.getName() + "§7 加入公會。", false);
     }
 
     private void accept(Player p) {
-        if (plugin.guilds().byPlayer(p.getUniqueId()) != null) { fail(p, "你已經有 Guild。"); return; }
+        if (plugin.guilds().byPlayer(p.getUniqueId()) != null) { fail(p, "你已經有公會了。"); return; }
         Guild g = plugin.guilds().consumeInvite(p.getUniqueId());
-        if (g == null) { fail(p, "沒有有效的 Guild 邀請。"); return; }
-        if (g.members().size() >= plugin.maxMembers(g) || plugin.guilds().byPlayer(p.getUniqueId()) != null) { fail(p, "加入失敗：Guild 已滿或你已有 Guild。"); return; }
+        if (g == null) { fail(p, "沒有有效的公會邀請（可能已過期）。"); return; }
+        if (g.members().size() >= plugin.maxMembers(g) || plugin.guilds().byPlayer(p.getUniqueId()) != null) { fail(p, "加入失敗：公會已滿，或你已經有公會。"); return; }
         plugin.guilds().addMember(g, p.getUniqueId()); plugin.saveAsync();
-        announce(g, "§a+ §f" + p.getName() + " 加入了 Guild。", null);
-        ok(p, "你已加入 Guild 「" + g.tag() + "」。");
+        announce(g, "§6★ §f" + p.getName() + " §7加入了公會。", null);
+        ok(p, "你已加入公會 §8[§c" + g.tag() + "§8] §f" + g.name() + "§7。");
     }
 
     private void leave(Player p) {
         Guild g = self(p); if (g == null) return;
-        if (g.isLeader(p.getUniqueId())) { fail(p, "Leader 不能直接離開，請先 /guild transfer <玩家>，或使用 /guild disband confirm 解散公會。"); return; }
+        if (g.isLeader(p.getUniqueId())) { fail(p, "會長不能直接離開，請先 §f/guild transfer <玩家> §c轉讓，或 §f/guild disband confirm §c解散公會。"); return; }
         plugin.guilds().removeMember(g, p.getUniqueId()); plugin.saveAsync();
-        p.sendMessage(plugin.msg("你已離開 「" + g.tag() + "」。")); plugin.sounds().play(p, "leave");
+        announce(g, "§8● §f" + p.getName() + " §7離開了公會。", null);
+        p.sendMessage(plugin.msg("你已離開公會 §8[§c" + g.tag() + "§8]§7。")); plugin.sounds().play(p, "leave");
     }
 
     private void disband(Player p, String[] a) {
         Guild g = self(p); if (g == null || !g.isLeader(p.getUniqueId())) return;
         if (a.length < 2 || !a[1].equalsIgnoreCase("confirm")) {
-            fail(p, "此操作無法復原，公會與銀行餘額將永久刪除。請輸入 /guild disband confirm 以確認。"); return;
+            fail(p, "此操作無法復原，公會、錢包餘額與倉庫物品將永久刪除。確認請輸入 §f/guild disband confirm§c。"); return;
         }
-        announce(g, "§4Guild 「" + g.tag() + "」已被解散。", p);
-        plugin.guilds().remove(g);
-        plugin.saveAsync();
-        ok(p, "已解散 Guild 「" + g.tag() + "」。", false);
+        plugin.disbandGuild(g);
+        ok(p, "已解散公會 §8[§c" + g.tag() + "§8] §f" + g.name() + "§7。", false);
         plugin.sounds().play(p, "leave");
     }
 
     private void memberAction(Player p, String[] a, String action) {
-        Guild g = self(p); if (g == null || !requireManage(p, g) || a.length < 2) return;
-        Player target = Bukkit.getPlayerExact(a[1]); if (target == null || !g.isMember(target.getUniqueId())) { fail(p, "找不到 Guild 成員。"); return; }
-        if (target.getUniqueId().equals(p.getUniqueId()) || g.isLeader(target.getUniqueId())) { fail(p, "不能對此成員執行操作。"); return; }
-        boolean changed = switch (action) {
-            case "kick" -> plugin.guilds().removeMember(g, target.getUniqueId());
-            case "promote" -> g.isLeader(p.getUniqueId()) && plugin.guilds().promote(g, target.getUniqueId());
-            case "demote" -> g.isLeader(p.getUniqueId()) && plugin.guilds().demote(g, target.getUniqueId());
-            default -> false;
-        };
-        if (!changed) { fail(p, "操作失敗。"); return; }
-        plugin.saveAsync(); plugin.sounds().play(p, "success");
-        String text = switch (action) { case "kick" -> "你已被踢出 Guild 「" + g.tag() + "」。"; case "promote" -> "你已被升為 Officer。"; default -> "你的 Guild 職位已被調整。"; };
-        target.sendMessage(plugin.msg(text)); ok(p, "操作成功。", false);
+        Guild g = self(p); if (g == null) return;
+        if (a.length < 2) { fail(p, "用法：§f/guild " + action + " <玩家>"); return; }
+        java.util.UUID targetId = findMember(g, a[1]);
+        if (targetId == null) { fail(p, "找不到公會成員 §f" + a[1] + "§c。"); return; }
+        String error = plugin.memberManage(p, g, targetId, action);
+        if (error != null) { fail(p, error); return; }
+        ok(p, switch (action) {
+            case "kick" -> "已將 §f" + a[1] + " §7踢出公會。";
+            case "promote" -> "已將 §f" + a[1] + " §7升為副會長。";
+            default -> "已將 §f" + a[1] + " §7降為成員。";
+        }, false);
+    }
+
+    private java.util.UUID findMember(Guild g, String name) {
+        Player online = Bukkit.getPlayerExact(name);
+        if (online != null && g.isMember(online.getUniqueId())) return online.getUniqueId();
+        for (java.util.UUID id : g.members().keySet()) {
+            if (plugin.offlineName(id).equalsIgnoreCase(name)) return id;
+        }
+        return null;
     }
 
     private void transfer(Player p, String[] a) {
-        Guild g = self(p); if (g == null || !g.isLeader(p.getUniqueId()) || a.length < 2) return;
-        Player target = Bukkit.getPlayerExact(a[1]); if (target == null || !g.isMember(target.getUniqueId())) { fail(p, "目標必須是在線 Guild 成員。"); return; }
-        if (!plugin.guilds().transfer(g, target.getUniqueId())) { fail(p, "轉移失敗。"); return; }
-        plugin.saveAsync(); announce(g, "§eLeader 已轉移給 §f" + target.getName() + "§e。", null); plugin.sounds().play(target, "success");
+        Guild g = self(p); if (g == null) return;
+        if (a.length < 2) { fail(p, "用法：§f/guild transfer <玩家>"); return; }
+        java.util.UUID targetId = findMember(g, a[1]);
+        if (targetId == null) { fail(p, "目標必須是公會成員。"); return; }
+        String error = plugin.memberManage(p, g, targetId, "transfer");
+        if (error != null) fail(p, error);
     }
 
     private void info(Player p, String name) {
         Guild g = name == null ? self(p) : plugin.guilds().byName(name);
-        if (g == null) { fail(p, "找不到 Guild。"); return; }
-        p.sendMessage("§8§m----------------------------");
-        p.sendMessage("§bGuild §f" + g.name() + " §7[§f" + g.tag() + "§7]");
-        p.sendMessage("§7Level: §f" + g.level() + " §8| §7XP: §f" + g.xp());
-        p.sendMessage("§7Members: §f" + g.members().size() + "/" + plugin.maxMembers(g));
-        p.sendMessage("§7K/D: §f" + g.kills() + " / " + g.deaths() + " §8(" + String.format("%.2f", g.kd()) + ")");
-        p.sendMessage("§7Bank: §f" + plugin.money(g.bank()));
-        p.sendMessage("§7Allies: §f" + g.allies().size() + " §8| §7Wars: §f" + g.wars().size());
-        p.sendMessage("§8§m----------------------------");
+        if (g == null) { fail(p, "找不到公會 §f" + name + "§c。"); return; }
+        String card = Theme.guildCard(plugin, g);
+        // 資訊卡最後一行分隔線前插入外交摘要
+        int cut = card.lastIndexOf("\n" + Theme.SEP);
+        p.sendMessage(card.substring(0, cut) + "\n"
+                + "§7◆ §7盟友 §f" + g.allies().size() + " §8| §7敵對 §f" + g.enemies().size()
+                + " §8| §7戰爭中 §f" + g.wars().size() + "\n" + Theme.SEP);
     }
 
     private void members(Player p) {
         Guild g = self(p); if (g == null) return;
-        p.sendMessage("§b「" + g.tag() + "」成員：");
-        List<String> out = new ArrayList<>();
-        for (var e : g.members().entrySet()) {
+        List<java.util.Map.Entry<java.util.UUID, Guild.Rank>> sorted = new ArrayList<>(g.members().entrySet());
+        sorted.sort(Comparator
+                .comparingInt((java.util.Map.Entry<java.util.UUID, Guild.Rank> e) -> e.getValue().ordinal())
+                .thenComparing(e -> Bukkit.getPlayer(e.getKey()) == null));
+        long onlineCount = sorted.stream().filter(e -> Bukkit.getPlayer(e.getKey()) != null).count();
+        p.sendMessage(Theme.SEP);
+        p.sendMessage("§6◆ §f§l成員名單 §8[§c" + g.tag() + "§8] §7" + g.members().size() + "§8/§7"
+                + plugin.maxMembers(g) + " 人 §8| §7在線 §f" + onlineCount);
+        for (var e : sorted) {
             Player online = Bukkit.getPlayer(e.getKey());
-            String name = online != null ? online.getName() : e.getKey().toString().substring(0, 8);
-            out.add((e.getValue() == Guild.Rank.LEADER ? "§6★" : e.getValue() == Guild.Rank.OFFICER ? "§e◆" : "§7•") + " §f" + name + " §8(" + e.getValue().name().toLowerCase() + ")");
+            String name = online != null ? online.getName() : offlineName(e.getKey());
+            p.sendMessage(Theme.rankIcon(e.getValue()) + " "
+                    + (online != null ? "§f" : "§8") + name
+                    + " §7" + Theme.rankName(e.getValue())
+                    + (online != null ? " §8| §6在線" : " §8| 離線"));
         }
-        out.forEach(p::sendMessage);
+        p.sendMessage(Theme.SEP);
+    }
+
+    private String offlineName(java.util.UUID id) {
+        String name = Bukkit.getOfflinePlayer(id).getName();
+        return name != null ? name : id.toString().substring(0, 8);
     }
 
     private void top(Player p) {
-        p.sendMessage("§bGuild 排行：");
         List<Guild> top = plugin.guilds().top();
+        p.sendMessage(Theme.SEP);
+        p.sendMessage("§6★ §f§l公會排行 §7（依抄家分數）");
+        if (top.isEmpty()) {
+            p.sendMessage("§7目前尚無公會，輸入 §f/guild create <名稱> <TAG> §7建立第一個。");
+        }
         for (int i = 0; i < Math.min(10, top.size()); i++) {
             Guild g = top.get(i);
-            p.sendMessage("§f#" + (i + 1) + " §b[" + g.tag() + "] §f" + g.name() + " §7K/D " + g.kills() + "/" + g.deaths() + " §8Lv." + g.level());
+            String medal = switch (i) { case 0 -> "§6★"; case 1 -> "§f★"; case 2 -> "§c★"; default -> "§8◆"; };
+            p.sendMessage(medal + " §f#" + (i + 1) + " §8[§c" + g.tag() + "§8] §f" + g.name()
+                    + " §8| §7抄家分數 §6" + g.raidScore()
+                    + " §8| §7Lv." + g.level()
+                    + " §8| §7K/D §f" + String.format("%.2f", g.kd()));
         }
+        p.sendMessage(Theme.SEP);
     }
 
     private void bank(Player p, String[] a) {
-        Guild g = self(p); if (g == null || !plugin.getConfig().getBoolean("bank.enabled", true)) return;
-        if (a.length == 1) { p.sendMessage(plugin.msg("Guild 銀行餘額：" + plugin.money(g.bank()))); return; }
-        if (plugin.economy() == null || !plugin.economy().available()) { fail(p, "伺服器沒有可用的 Vault Economy。"); return; }
+        Guild g = self(p); if (g == null) return;
+        if (a.length == 1) {
+            p.sendMessage(Theme.walletBody(plugin, g, p));
+            p.sendMessage(plugin.msg("§7存入 §f/guild bank <金額> §8| §7提領 §f/guild bank <金額> withdraw"));
+            return;
+        }
+        double amount;
         try {
-            double amount = Double.parseDouble(a[1]); if (!Double.isFinite(amount) || amount <= 0) throw new NumberFormatException();
-            if (a.length >= 3 && a[2].equalsIgnoreCase("withdraw")) {
-                Guild.Rank minimum = Guild.Rank.valueOf(plugin.getConfig().getString("bank.withdraw-rank", "OFFICER").toUpperCase());
-                Guild.Rank rank = g.rank(p.getUniqueId());
-                if (rank == null || rank.ordinal() > minimum.ordinal()) { fail(p, "你沒有提領權限。"); return; }
-                double minWithdraw = plugin.getConfig().getDouble("settings.bank-withdraw-min", 1.0);
-                if (amount < minWithdraw) { fail(p, "最低提領金額為 " + plugin.money(minWithdraw) + "。"); return; }
-                if (g.bank() < amount) { fail(p, "Guild 銀行餘額不足。"); return; }
-                if (!plugin.economy().deposit(p, amount)) { fail(p, "提領失敗。"); return; }
-                g.addBank(-amount); plugin.saveAsync(); plugin.sounds().play(p, "bank"); ok(p, "提領 " + plugin.money(amount) + " 成功。", false); return;
+            amount = Double.parseDouble(a[1]);
+        } catch (NumberFormatException ex) {
+            fail(p, "用法：§f/guild bank <金額> [withdraw]"); return;
+        }
+        boolean withdraw = a.length >= 3 && a[2].equalsIgnoreCase("withdraw");
+        String error = withdraw ? plugin.bankWithdraw(p, g, amount) : plugin.bankDeposit(p, g, amount);
+        if (error != null) { fail(p, error); return; }
+        ok(p, (withdraw ? "提領" : "存入") + " §6" + plugin.money(amount)
+                + " §7成功，錢包餘額 §6" + plugin.money(g.bank()) + "§7。", false);
+    }
+
+    private void vault(Player p) {
+        Guild g = self(p); if (g == null) return;
+        plugin.vaultGui().open(p, g, 0);
+    }
+
+    private void list(Player p) {
+        plugin.uiScreen(p, "list");
+    }
+
+    private void chat(Player p, String[] a) {
+        Guild g = self(p); if (g == null) return;
+        if (a.length == 1) {
+            plugin.setGuildChat(p, !plugin.settings(p).guildChat());
+            return;
+        }
+        switch (a[1].toLowerCase()) {
+            case "on" -> plugin.setGuildChat(p, true);
+            case "off" -> plugin.setGuildChat(p, false);
+            case "toggle" -> plugin.setGuildChat(p, !plugin.settings(p).guildChat());
+            default -> plugin.sendGuildChat(p, g, String.join(" ", java.util.Arrays.copyOfRange(a, 1, a.length)));
+        }
+    }
+
+    private void settings(Player p, String[] a) {
+        Guild g = self(p); if (g == null) return;
+        if (a.length == 1) { plugin.uiScreen(p, "settings"); return; }
+        if (!g.canManage(p.getUniqueId())) { fail(p, "只有會長或副會長可以修改公會設定。"); return; }
+        String name = g.name(), tag = g.tag();
+        boolean friendly = g.friendlyFireProtection();
+        Guild.Rank withdraw = g.withdrawRank(), vault = g.vaultRank();
+        switch (a[1].toLowerCase()) {
+            case "name" -> { if (a.length < 3) { fail(p, "用法：§f/guild settings name <名稱>"); return; } name = a[2]; }
+            case "tag" -> { if (a.length < 3) { fail(p, "用法：§f/guild settings tag <TAG>"); return; } tag = a[2]; }
+            case "friendlyfire", "friendly-fire" -> {
+                if (a.length < 3) { fail(p, "用法：§f/guild settings friendlyfire <on|off>（on = 友軍保護開啟）"); return; }
+                friendly = a[2].equalsIgnoreCase("on");
             }
-            if (!plugin.economy().withdraw(p, amount)) { fail(p, "你的個人餘額不足。"); return; }
-            g.addBank(amount); plugin.saveAsync(); plugin.sounds().play(p, "bank"); ok(p, "存入 " + plugin.money(amount) + " 成功。", false);
-        } catch (IllegalArgumentException ex) { fail(p, "用法：/guild bank <金額> [withdraw]"); }
+            case "withdraw-rank" -> {
+                withdraw = parseRank(a.length > 2 ? a[2] : "");
+                if (withdraw == null) { fail(p, "用法：§f/guild settings withdraw-rank <leader|officer|member>"); return; }
+            }
+            case "vault-rank" -> {
+                vault = parseRank(a.length > 2 ? a[2] : "");
+                if (vault == null) { fail(p, "用法：§f/guild settings vault-rank <leader|officer|member>"); return; }
+            }
+            default -> { fail(p, "用法：§f/guild settings [name|tag|friendlyfire|withdraw-rank|vault-rank] <值>"); return; }
+        }
+        String error = plugin.applyGuildSettings(p, g, name, tag, friendly, withdraw, vault);
+        if (error != null) fail(p, error);
+        else ok(p, "公會設定已更新。", false);
+    }
+
+    private Guild.Rank parseRank(String s) {
+        return switch (s.toLowerCase()) {
+            case "leader" -> Guild.Rank.LEADER;
+            case "officer" -> Guild.Rank.OFFICER;
+            case "member" -> Guild.Rank.MEMBER;
+            default -> null;
+        };
+    }
+
+    private void personal(Player p, String[] a) {
+        if (a.length == 1) { plugin.uiScreen(p, "personal"); return; }
+        PlayerSettings ps = plugin.settings(p);
+        if (a.length < 3) { fail(p, "用法：§f/guild personal <chat|invites|notify> <on|off>"); return; }
+        boolean on = a[2].equalsIgnoreCase("on");
+        switch (a[1].toLowerCase()) {
+            case "chat" -> ps.setGuildChat(on);
+            case "invites" -> ps.setAcceptInvites(on);
+            case "notify" -> ps.setNotifications(on);
+            default -> { fail(p, "用法：§f/guild personal <chat|invites|notify> <on|off>"); return; }
+        }
+        plugin.saveAsync();
+        ok(p, "個人設定已更新。", false);
     }
 
     private void relation(Player p, String[] a, boolean ally) {
-        Guild g = self(p); if (g == null || !g.isLeader(p.getUniqueId()) || a.length < 2) return;
-        Guild other = plugin.guilds().byName(a[1]); if (other == null || other == g) { fail(p, "找不到目標 Guild。"); return; }
+        Guild g = self(p); if (g == null || !g.isLeader(p.getUniqueId())) return;
+        if (a.length < 2) { fail(p, "用法：§f/guild ally <TAG>"); return; }
+        Guild other = plugin.guilds().byName(a[1]); if (other == null || other == g) { fail(p, "找不到目標公會。"); return; }
         if (ally) {
-            if (g.allies().size() >= plugin.getConfig().getInt("settings.ally-limit", 3) || other.allies().size() >= plugin.getConfig().getInt("settings.ally-limit", 3)) { fail(p, "任一方的盟友上限已滿。"); return; }
+            if (g.allies().size() >= plugin.getConfig().getInt("settings.ally-limit", 3) || other.allies().size() >= plugin.getConfig().getInt("settings.ally-limit", 3)) { fail(p, "任一方的盟友數量已達上限。"); return; }
             g.allies().add(other.id()); other.allies().add(g.id()); g.enemies().remove(other.id()); other.enemies().remove(g.id());
-            announce(g, "§a與 §f" + other.tag() + " §a建立同盟。", null); plugin.saveAsync();
+            announce(g, "§6★ §7已與 §8[§c" + other.tag() + "§8] §f" + other.name() + " §7建立同盟。", null);
+            announce(other, "§6★ §7已與 §8[§c" + g.tag() + "§8] §f" + g.name() + " §7建立同盟。", null);
+            plugin.saveAsync();
         }
     }
     private void unally(Player p, String[] a) {
-        Guild g = self(p); if (g == null || !g.isLeader(p.getUniqueId()) || a.length < 2) return;
-        Guild other = plugin.guilds().byName(a[1]); if (other == null) { fail(p, "找不到 Guild。"); return; }
-        g.allies().remove(other.id()); other.allies().remove(g.id()); plugin.saveAsync(); ok(p, "已解除與 " + other.tag() + " 的同盟。", false);
+        Guild g = self(p); if (g == null || !g.isLeader(p.getUniqueId())) return;
+        if (a.length < 2) { fail(p, "用法：§f/guild unally <TAG>"); return; }
+        Guild other = plugin.guilds().byName(a[1]); if (other == null) { fail(p, "找不到公會。"); return; }
+        g.allies().remove(other.id()); other.allies().remove(g.id()); plugin.saveAsync();
+        ok(p, "已解除與 §8[§c" + other.tag() + "§8] §f" + other.name() + " §7的同盟。", false);
     }
     private void relations(Player p) {
         Guild g = self(p); if (g == null) return;
-        p.sendMessage("§b盟友：§f" + names(g.allies()));
-        p.sendMessage("§c敵對：§f" + names(g.enemies()));
-        p.sendMessage("§4戰爭：§f" + names(g.wars()));
+        p.sendMessage(Theme.relationsBody(plugin, g));
     }
-    private String names(java.util.Set<java.util.UUID> ids) { return ids.stream().map(plugin.guilds()::get).filter(x -> x != null).map(x -> x.tag()).toList().toString(); }
 
     private void startWar(Player p, String[] a) {
-        Guild g = self(p); if (g == null || !g.isLeader(p.getUniqueId()) || a.length < 2) return;
-        Guild other = plugin.guilds().byName(a[1]); if (other == null || other == g) { fail(p, "找不到目標 Guild。"); return; }
-        if (g.allies().contains(other.id())) { fail(p, "不能向盟友宣戰，請先解除同盟。"); return; }
-        if (plugin.guilds().warBetween(g.id(), other.id()) != null) { fail(p, "你們已經在戰爭中。"); return; }
+        Guild g = self(p); if (g == null || !g.isLeader(p.getUniqueId())) return;
+        if (a.length < 2) { fail(p, "用法：§f/guild war <TAG>"); return; }
+        Guild other = plugin.guilds().byName(a[1]); if (other == null || other == g) { fail(p, "找不到目標公會。"); return; }
+        if (g.allies().contains(other.id())) { fail(p, "不能向盟友宣戰，請先 §f/guild unally " + other.tag() + " §c解除同盟。"); return; }
+        if (plugin.guilds().warBetween(g.id(), other.id()) != null) { fail(p, "你們已經在戰爭中了。"); return; }
         int maxWars = plugin.getConfig().getInt("settings.max-active-wars", 3);
-        if (plugin.countWars(g.id()) >= maxWars) { fail(p, "已達同時戰爭上限。"); return; }
-        if (plugin.countWars(other.id()) >= maxWars) { fail(p, "對方 Guild 已達同時戰爭上限，暫時無法宣戰。"); return; }
-        long duration = plugin.getConfig().getLong("settings.war-duration-minutes", 60) * 60_000L;
-        War war = plugin.guilds().startWar(g, other, duration);
-        if (war == null) { fail(p, "開戰失敗。"); return; }
+        if (plugin.countWars(g.id()) >= maxWars) { fail(p, "已達同時戰爭上限（" + maxWars + " 場）。"); return; }
+        if (plugin.countWars(other.id()) >= maxWars) { fail(p, "對方公會已達同時戰爭上限，暫時無法宣戰。"); return; }
+        long minutes = plugin.getConfig().getLong("settings.war-duration-minutes", 60);
+        War war = plugin.guilds().startWar(g, other, minutes * 60_000L);
+        if (war == null) { fail(p, "宣戰失敗，請稍後再試。"); return; }
         plugin.saveAsync(); plugin.sounds().play(p, "war");
-        announce(g, "§c已向 §f" + other.tag() + " §c宣戰！戰爭時間 §f" + plugin.getConfig().getLong("settings.war-duration-minutes", 60) + " 分鐘", null);
-        announce(other, "§4Guild §f" + g.tag() + " §4向你們宣戰！", null);
+        int target = plugin.getConfig().getInt("settings.war-win-points", 50);
+        announce(g, "§4▲ §7已向 §8[§c" + other.tag() + "§8] §f" + other.name()
+                + " §7宣戰！§f" + minutes + " §7分鐘內先達 §f" + target + " §7分者勝。", null);
+        announce(other, "§4▲ §8[§c" + g.tag() + "§8] §f" + g.name()
+                + " §7向你們宣戰！§f" + minutes + " §7分鐘內先達 §f" + target + " §7分者勝。", null);
     }
 
     private void unwar(Player p, String[] a) {
-        Guild g = self(p); if (g == null || !g.isLeader(p.getUniqueId()) || a.length < 2) return;
-        Guild other = plugin.guilds().byName(a[1]); if (other == null) { fail(p, "找不到 Guild。"); return; }
+        Guild g = self(p); if (g == null || !g.isLeader(p.getUniqueId())) return;
+        if (a.length < 2) { fail(p, "用法：§f/guild unwar <TAG>"); return; }
+        Guild other = plugin.guilds().byName(a[1]); if (other == null) { fail(p, "找不到公會。"); return; }
         War war = plugin.guilds().warBetween(g.id(), other.id()); if (war == null) { fail(p, "你們沒有進行中的戰爭。"); return; }
-        plugin.guilds().endWar(war); plugin.saveAsync(); ok(p, "已結束與 " + other.tag() + " 的戰爭。", false);
+        int mine = war.scoreOf(g.id()), theirs = war.enemyScoreOf(g.id());
+        plugin.guilds().endWar(war); plugin.saveAsync();
+        ok(p, "已結束與 §8[§c" + other.tag() + "§8] §7的戰爭（比分 §f" + mine + " §8- §f" + theirs + "§7）。", false);
     }
     private void warInfo(Player p) {
         Guild g = self(p); if (g == null) return;
-        War war = plugin.guilds().warForGuild(g.id());
-        if (war == null) { p.sendMessage(plugin.msg("目前沒有進行中的戰爭。")); return; }
-        Guild other = plugin.guilds().get(war.opponent(g.id()));
-        long remaining = Math.max(0L, war.endsAt() - System.currentTimeMillis());
-        p.sendMessage("§c戰爭：§f" + (other == null ? "?" : other.tag()) + " §7| §f" + war.scoreOf(g.id()) + " - " + war.enemyScoreOf(g.id()) + " §7| 剩餘 " + (remaining / 60_000) + " 分鐘");
+        p.sendMessage(Theme.warBody(plugin, g, plugin.guilds().warForGuild(g.id())));
     }
     private void forfeit(Player p) {
         Guild g = self(p); if (g == null || !g.isLeader(p.getUniqueId())) return;
-        War war = plugin.guilds().warForGuild(g.id()); if (war == null) { fail(p, "沒有戰爭可投降。"); return; }
-        plugin.guilds().endWar(war); plugin.saveAsync(); announce(g, "§4Guild 選擇投降，戰爭結束。", null);
+        War war = plugin.guilds().warForGuild(g.id()); if (war == null) { fail(p, "目前沒有戰爭可以投降。"); return; }
+        Guild other = plugin.guilds().get(war.opponent(g.id()));
+        int mine = war.scoreOf(g.id()), theirs = war.enemyScoreOf(g.id());
+        plugin.guilds().endWar(war); plugin.saveAsync();
+        announce(g, "§4▲ §7公會選擇投降，戰爭結束（比分 §f" + mine + " §8- §f" + theirs + "§7）。", null);
+        if (other != null) announce(other, "§6★ §8[§c" + g.tag() + "§8] §7投降，戰爭結束（比分 §f" + theirs + " §8- §f" + mine + "§7）。", null);
     }
 
     private void admin(Player p, String[] a) {
         if (!p.hasPermission("guildraid.admin")) { fail(p, "你沒有管理員權限。"); return; }
-        if (a.length < 3 || !a[1].equalsIgnoreCase("disband")) { fail(p, "用法：/guild admin disband <TAG/名稱>"); return; }
+        if (a.length < 3 || !a[1].equalsIgnoreCase("disband")) { fail(p, "用法：§f/guild admin disband <TAG/名稱>"); return; }
         Guild g = plugin.guilds().byName(a[2]);
-        if (g == null) { fail(p, "找不到 Guild。"); return; }
-        announce(g, "§4Guild 「" + g.tag() + "」已被管理員強制解散。", null);
+        if (g == null) { fail(p, "找不到公會。"); return; }
+        announce(g, "§4▲ §7公會 §8[§c" + g.tag() + "§8] §f" + g.name() + " §7已被管理員強制解散。", null);
         plugin.guilds().remove(g);
         plugin.saveAsync();
-        ok(p, "已強制解散 Guild 「" + g.tag() + "」。", false);
+        ok(p, "已強制解散公會 §8[§c" + g.tag() + "§8] §f" + g.name() + "§7。", false);
     }
 
-    private Guild self(Player p) { Guild g = plugin.guilds().byPlayer(p.getUniqueId()); if (g == null) fail(p, "你目前沒有 Guild。"); return g; }
-    private boolean requireManage(Player p, Guild g) { if (!g.canManage(p.getUniqueId())) { fail(p, "只有 Leader / Officer 可以執行此操作。"); return false; } return true; }
-    private void help(Player p) { p.sendMessage("§bGuildRaid§7: /guild menu, create, invite, accept, leave, disband, kick, promote, demote, transfer, info, members, top, bank, ally, unally, relations, war, unwar, warinfo, forfeit"); }
+    private Guild self(Player p) { Guild g = plugin.guilds().byPlayer(p.getUniqueId()); if (g == null) fail(p, "你目前沒有公會，輸入 §f/guild create <名稱> <TAG> §c建立。"); return g; }
+    private boolean requireManage(Player p, Guild g) { if (!g.canManage(p.getUniqueId())) { fail(p, "只有會長或副會長可以執行此操作。"); return false; } return true; }
+
+    private void help(Player p) {
+        p.sendMessage(Theme.SEP);
+        p.sendMessage("§6◆ §f§l公會指令 §7（別名 §f/g§7）");
+        p.sendMessage("§6★ §7面板 §f/guild §8| §7建立 §f/guild create <名稱> <TAG>");
+        p.sendMessage("§c● §7邀請 §f/guild invite <玩家> §8| §7接受 §f/guild accept");
+        p.sendMessage("§7◆ §7資訊 §f/guild info [TAG] §8| §7成員 §f/guild members §8| §7排行 §f/guild top");
+        p.sendMessage("§6$ §7錢包 §f/guild bank [金額] [withdraw] §8| §7倉庫 §f/guild vault");
+        p.sendMessage("§c● §7公會聊天 §f/guild chat [on|off|訊息] §8| §7所有公會 §f/guild list");
+        p.sendMessage("§7◆ §7公會設定 §f/guild settings §8| §7個人設定 §f/guild personal");
+        p.sendMessage("§4▲ §7宣戰 §f/guild war <TAG> §8| §7戰況 §f/guild warinfo §8| §7投降 §f/guild forfeit");
+        p.sendMessage("§7★ §7外交 §f/guild ally/unally <TAG> §8| §7關係 §f/guild relations");
+        p.sendMessage("§8◆ §7管理 §f/guild kick/promote/demote/transfer <玩家>");
+        p.sendMessage("§8◆ §7離開 §f/guild leave §8| §7解散 §f/guild disband confirm");
+        p.sendMessage(Theme.SEP);
+    }
+
     private void fail(Player p, String msg) { p.sendMessage(plugin.msg("§c" + msg)); plugin.sounds().play(p, "error"); }
     private void ok(Player p, String msg) { ok(p, msg, true); }
-    private void ok(Player p, String msg, boolean play) { p.sendMessage(plugin.msg("§a" + msg)); if (play) plugin.sounds().play(p, "success"); }
+    private void ok(Player p, String msg, boolean play) { p.sendMessage(plugin.msg("§6★ §7" + msg)); if (play) plugin.sounds().play(p, "success"); }
     private void announce(Guild g, String msg, Player except) { for (var id : g.members().keySet()) { Player p = Bukkit.getPlayer(id); if (p != null && p != except) p.sendMessage(plugin.msg(msg)); } }
 
     @Override public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
@@ -276,6 +426,13 @@ public final class GuildCommand implements TabExecutor {
         }
         if (args.length == 2 && args[0].equalsIgnoreCase("disband")) return List.of("confirm");
         if (args.length == 3 && args[0].equalsIgnoreCase("bank")) return List.of("withdraw");
+        if (args.length == 2 && args[0].equalsIgnoreCase("chat")) return List.of("on","off","toggle");
+        if (args.length == 2 && args[0].equalsIgnoreCase("settings")) return List.of("name","tag","friendlyfire","withdraw-rank","vault-rank");
+        if (args.length == 3 && args[0].equalsIgnoreCase("settings")
+                && (args[1].equalsIgnoreCase("withdraw-rank") || args[1].equalsIgnoreCase("vault-rank")))
+            return List.of("leader","officer","member");
+        if (args.length == 2 && args[0].equalsIgnoreCase("personal")) return List.of("chat","invites","notify");
+        if (args.length == 3 && args[0].equalsIgnoreCase("personal")) return List.of("on","off");
         if (args.length == 2 && args[0].equalsIgnoreCase("admin")) return List.of("disband");
         if (args.length == 3 && args[0].equalsIgnoreCase("admin") && args[1].equalsIgnoreCase("disband"))
             return plugin.guilds().all().stream().map(Guild::tag).filter(n -> n.toLowerCase().startsWith(args[2].toLowerCase())).toList();

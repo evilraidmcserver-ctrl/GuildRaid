@@ -1,5 +1,7 @@
 package tw.tsukieru.guildraid;
 
+import org.bukkit.inventory.ItemStack;
+
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -23,6 +25,12 @@ public final class Guild {
     private long warWins;
     private long warLosses;
     private double bank;
+    // 公會設定（2.2.0）：友軍保護、銀行提領職位、倉庫存取職位
+    private boolean friendlyFireProtection = true;
+    private Rank withdrawRank = Rank.OFFICER;
+    private Rank vaultRank = Rank.MEMBER;
+    // 公會倉庫物品（null = 空格），大小由 config warehouse.pages 決定，載入時調整
+    private ItemStack[] vaultItems = new ItemStack[0];
 
     public Guild(UUID id, String name, String tag, UUID leader) {
         this.id = id;
@@ -47,6 +55,28 @@ public final class Guild {
     public long warWins() { return warWins; }
     public long warLosses() { return warLosses; }
     public double bank() { return bank; }
+    public boolean friendlyFireProtection() { return friendlyFireProtection; }
+    public Rank withdrawRank() { return withdrawRank; }
+    public Rank vaultRank() { return vaultRank; }
+    public ItemStack[] vaultItems() { return vaultItems; }
+    public void setFriendlyFireProtection(boolean v) { this.friendlyFireProtection = v; }
+    public void setWithdrawRank(Rank r) { if (r != null) this.withdrawRank = r; }
+    public void setVaultRank(Rank r) { if (r != null) this.vaultRank = r; }
+    /** 確保倉庫陣列大小符合設定頁數，保留既有物品。 */
+    public void ensureVaultSize(int slots) {
+        if (vaultItems.length == slots) return;
+        ItemStack[] next = new ItemStack[slots];
+        System.arraycopy(vaultItems, 0, next, 0, Math.min(vaultItems.length, slots));
+        vaultItems = next;
+    }
+    public boolean canUseVault(UUID player) {
+        Rank r = rank(player);
+        return r != null && r.ordinal() <= vaultRank.ordinal();
+    }
+    public boolean canWithdraw(UUID player) {
+        Rank r = rank(player);
+        return r != null && r.ordinal() <= withdrawRank.ordinal();
+    }
 
     public void setName(String name) { this.name = name; }
     public void setTag(String tag) { this.tag = tag; }
