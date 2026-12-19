@@ -23,8 +23,14 @@ ui:
 bank:
   enabled: true
   use-vault: true
-  # LEADER / OFFICER / MEMBER - minimum rank allowed to withdraw from the guild bank
+  # 新公會預設的提領職位（之後可在公會設定裡改）
   withdraw-rank: OFFICER
+warehouse:
+  enabled: true
+  # 公會倉庫頁數（每頁 45 格）
+  pages: 3
+  # 新公會預設的倉庫存取職位（之後可在公會設定裡改）
+  default-rank: MEMBER
 sounds:
   open: UI_TOAST_IN
   click: UI_BUTTON_CLICK
@@ -46,4 +52,4 @@ database:
     password: ""
     ssl: false
 messages:
-  prefix: "§8[§bGuildRaid§8] §r"
+  prefix: "§8[§6公會§8] §7"

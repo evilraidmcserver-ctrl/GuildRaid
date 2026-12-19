@@ -1,21 +1,21 @@
 name: GuildRaid
-version: '2.0.0'
+version: '2.2.0'
 main: tw.tsukieru.guildraid.GuildRaidPlugin
 api-version: '26.2'
 folia-supported: true
 author: Tsukieru
-description: A polished Guild, War and Raid system built for Paper/Folia 26.2.
+description: 公會、公會戰與抄家積分系統（Paper/Folia 26.2，Java + Bedrock 跨平台介面）。
 commands:
   guild:
-    description: Open the GuildRaid dashboard or manage your guild.
+    description: 開啟公會面板或管理你的公會。
     aliases: [g, guilds]
-    usage: /guild <menu|create|invite|accept|leave|disband|kick|promote|demote|transfer|info|members|top|bank|ally|unally|relations|war|unwar|warinfo|forfeit|admin>
+    usage: /guild <menu|create|invite|accept|leave|disband|kick|promote|demote|transfer|info|members|list|top|bank|vault|chat|settings|personal|ally|unally|relations|war|unwar|warinfo|forfeit|admin>
 permissions:
   guildraid.use:
-    description: Use GuildRaid.
+    description: 使用公會系統。
     default: true
   guildraid.admin:
-    description: Manage GuildRaid as an administrator.
+    description: 以管理員身分管理公會系統。
     default: op
 libraries:
   - org.xerial:sqlite-jdbc:3.50.3.0
