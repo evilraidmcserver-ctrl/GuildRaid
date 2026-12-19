@@ -13,6 +13,17 @@ public final class Theme {
 
     public static final String PREFIX = "§8[§6公會§8] §7";
     public static final String SEP = "§8§m------------------------";
+    public static final String SEP_GOLD = "§8§m-----------§r §6◆ §8§m-----------";
+
+    /** 經驗進度條（20 格），Java 與基岩版皆可顯示。 */
+    public static String progressBar(double ratio) {
+        int filled = (int) Math.round(Math.max(0, Math.min(1, ratio)) * 20);
+        return "§6" + "■".repeat(filled) + "§8" + "■".repeat(20 - filled);
+    }
+
+    public static String bankLimitText(GuildRaidPlugin plugin, LevelConfig.LevelDef def) {
+        return def.bankUnlimited() ? "§6無上限" : "§6" + plugin.money(def.bankLimit());
+    }
 
     // 主選單入口（Java Dialog 與基岩表單共用，順序與 action 對應，見 mainButtons/mainActions）
     public static final String[] MAIN_ACTIONS = {
@@ -35,6 +46,28 @@ public final class Theme {
     };
     public static String onOff(boolean v) { return v ? "§6開" : "§7關"; }
     public static final String BACK_BUTTON = "§8◆ §f返回公會面板";
+
+    /** Java Dialog 按鈕提示（滑鼠停留顯示）；基岩版不使用。 */
+    public static String tooltip(String action) {
+        return switch (action) {
+            case "vault" -> "§7開啟公會倉庫（頁數依等級）";
+            case "members" -> "§7查看成員與在線狀態";
+            case "settings" -> "§7會長/副會長可修改公會設定";
+            case "wallet" -> "§7公會銀行存入與提領";
+            case "chat" -> "§7切換公會聊天模式";
+            case "info" -> "§7公會資訊與等級權益";
+            case "list" -> "§7查看伺服器所有公會";
+            case "top" -> "§7依抄家分數排行";
+            case "war" -> "§7查看公會戰狀態";
+            case "relations" -> "§7盟友、敵對與戰爭關係";
+            case "personal" -> "§7聊天、邀請與通知開關";
+            case "disband" -> "§c解散公會（無法復原）";
+            case "create" -> "§7建立你的公會";
+            case "accept" -> "§7接受公會邀請";
+            case "main" -> "§7返回公會面板";
+            default -> null;
+        };
+    }
 
     public static String title(String text) {
         return "§8[§6公會§8] §f" + text;
@@ -72,17 +105,20 @@ public final class Theme {
 
     /** 公會資訊卡（主面板 / 總覽 / info 共用）。 */
     public static String guildCard(GuildRaidPlugin plugin, Guild g) {
-        return SEP + "\n"
-                + "§6◆ §f§l" + g.name() + " §8[§c" + g.tag() + "§8]\n"
-                + "§6★ §7等級 §fLv." + g.level() + " §8| §7經驗 §f" + g.xp()
-                + " §8（距升級 " + g.xpToNextLevel() + "）\n"
+        double progress = LevelConfig.current().progress(g.level(), g.xp());
+        return SEP_GOLD + "\n"
+                + "§6◆ §f§l" + g.name() + " §8[§c" + g.tag() + "§8] §6★ §fLv." + g.level()
+                + (g.isMaxLevel() ? " §6§lMAX" : "") + "\n"
+                + "§7經驗 §f" + g.xp() + " " + progressBar(progress)
+                + (g.isMaxLevel() ? " §6已滿級" : " §8距升級 §f" + g.xpToNextLevel()) + "\n"
                 + "§c● §7成員 §f" + g.members().size() + "§8/§f" + plugin.maxMembers(g)
                 + " §8| §7抄家分數 §6" + g.raidScore() + "\n"
                 + "§7◆ §7戰績 §f" + g.kills() + " §7殺 §8/ §f" + g.deaths() + " §7死"
                 + " §8| §7K/D §f" + String.format("%.2f", g.kd()) + "\n"
                 + "§4▲ §7公會戰 §f" + g.warWins() + " §7勝 §8/ §f" + g.warLosses() + " §7敗"
                 + " §8| §7勝率 §f" + Math.round(g.warWinRate() * 100) + "%\n"
-                + "§6$ §7銀行 §6" + plugin.money(g.bank()) + "\n"
+                + "§6$ §7銀行 §6" + plugin.money(g.bank()) + " §8/ " + bankLimitText(plugin, g.levelDef())
+                + " §8| §7倉庫 §f" + g.levelDef().warehousePages() + " §7頁\n"
                 + SEP;
     }
 
@@ -135,9 +171,13 @@ public final class Theme {
 
     /** 公會錢包內容。 */
     public static String walletBody(GuildRaidPlugin plugin, Guild g, org.bukkit.entity.Player p) {
+        double limit = g.levelDef().bankLimit();
+        String usage = limit > 0
+                ? " " + progressBar(g.bank() / limit) + " §8" + Math.min(100, Math.round(g.bank() / limit * 100)) + "%"
+                : "";
         return SEP + "\n"
-                + "§6$ §f§l公會錢包 §8[§c" + g.tag() + "§8]\n"
-                + "§7公會餘額 §6" + plugin.money(g.bank()) + "\n"
+                + "§6$ §f§l公會錢包 §8[§c" + g.tag() + "§8] §7Lv." + g.level() + "\n"
+                + "§7公會餘額 §6" + plugin.money(g.bank()) + " §8/ " + bankLimitText(plugin, g.levelDef()) + usage + "\n"
                 + "§7你的餘額 §6" + plugin.money(plugin.economy() == null ? 0 : plugin.economy().balance(p)) + "\n"
                 + "§7提領權限 §f" + rankName(g.withdrawRank()) + " §7以上"
                 + (g.canWithdraw(p.getUniqueId()) ? " §8（你可提領）" : " §8（你不可提領）") + "\n"
@@ -228,5 +268,72 @@ public final class Theme {
                     .append(on != null ? " §8| §6在線\n" : " §8| 離線\n");
         }
         return b.append(SEP).toString();
+    }
+
+    /** 目前等級權益與下一級預覽（/guild info 與資訊畫面共用）。 */
+    public static String levelBody(GuildRaidPlugin plugin, Guild g) {
+        var def = g.levelDef();
+        StringBuilder b = new StringBuilder();
+        b.append("§6★ §f§l等級權益 §7Lv.").append(g.level()).append("\n");
+        b.append(benefitLine(plugin, def, null));
+        if (g.isMaxLevel()) {
+            b.append("\n§6★ §7已達最高等級，所有權益全開。");
+        } else {
+            var next = LevelConfig.current().def(g.level() + 1);
+            b.append("\n§8◆ §7下一級 §fLv.").append(next.level())
+                    .append(" §8（還差 §f").append(g.xpToNextLevel()).append(" §7經驗）\n");
+            b.append(benefitLine(plugin, next, def));
+        }
+        return b.toString();
+    }
+
+    /** 一行權益摘要；prev 非 null 時只標出有提升的項目（§6▲）。 */
+    private static String benefitLine(GuildRaidPlugin plugin, LevelConfig.LevelDef def, LevelConfig.LevelDef prev) {
+        java.util.function.BiFunction<Boolean, String, String> mark =
+                (up, text) -> (prev != null && up ? "§6▲" : "§7") + text;
+        return "§c● " + mark.apply(prev != null && def.maxMembers() > prev.maxMembers(), "成員 §f" + def.maxMembers() + " §7人")
+                + " §8| §6◆ " + mark.apply(prev != null && def.warehousePages() > prev.warehousePages(), "倉庫 §f" + def.warehousePages() + " §7頁")
+                + " §8| §6$ " + mark.apply(prev != null && (def.bankUnlimited() != prev.bankUnlimited()
+                        || (!def.bankUnlimited() && !prev.bankUnlimited() && def.bankLimit() > prev.bankLimit())),
+                        "銀行上限 " + bankLimitText(plugin, def))
+                + "\n§6★ " + mark.apply(prev != null && def.raidScoreBonus() > prev.raidScoreBonus(), "抄家分數 §f+" + def.raidScoreBonus())
+                + " §8| §7◆ " + mark.apply(prev != null && def.xpBonusPercent() > prev.xpBonusPercent(), "經驗加成 §f+" + def.xpBonusPercent() + "%")
+                + " §8| §7● " + mark.apply(prev != null && def.allyLimit() > prev.allyLimit(), "盟友 §f" + def.allyLimit())
+                + " §8| §4▲ " + mark.apply(prev != null && def.warLimit() > prev.warLimit(), "公會戰 §f" + def.warLimit() + " §7場");
+    }
+
+    /** 全部等級一覽（/guild level）。 */
+    public static String levelTableBody(GuildRaidPlugin plugin, Guild g) {
+        StringBuilder b = new StringBuilder(SEP_GOLD + "\n§6★ §f§l公會等級一覽"
+                + (g == null ? "" : " §7（你目前 §fLv." + g.level() + "§7）") + "\n");
+        for (var def : LevelConfig.current().all()) {
+            boolean mine = g != null && g.level() == def.level();
+            b.append(mine ? "§6◆ " : "§8◆ ")
+                    .append(mine ? "§f§lLv." : "§fLv.").append(def.level())
+                    .append(" §8| §7經驗 §f").append(def.xpRequired())
+                    .append(" §8| §7成員 §f").append(def.maxMembers())
+                    .append(" §8| §7倉庫 §f").append(def.warehousePages()).append(" §7頁")
+                    .append(" §8| §7銀行 ").append(bankLimitText(plugin, def))
+                    .append(mine ? " §6◀ 目前" : "").append("\n");
+        }
+        b.append("§7擊殺敵對公會成員可獲得公會經驗，公會戰擊殺經驗更多。\n");
+        return b.append(SEP).toString();
+    }
+
+    /** 升級廣播：顯示新等級與解鎖/提升的權益。 */
+    public static String levelUpText(GuildRaidPlugin plugin, Guild g, int oldLevel) {
+        var def = g.levelDef();
+        var prev = LevelConfig.current().def(oldLevel);
+        StringBuilder unlocks = new StringBuilder();
+        if (def.maxMembers() > prev.maxMembers()) unlocks.append("§7成員上限 §f").append(def.maxMembers()).append(" §7人　");
+        if (def.warehousePages() > prev.warehousePages()) unlocks.append("§7倉庫 §f").append(def.warehousePages()).append(" §7頁　");
+        if (def.bankUnlimited() && !prev.bankUnlimited()) unlocks.append("§7銀行上限 §6無上限　");
+        else if (!def.bankUnlimited() && !prev.bankUnlimited() && def.bankLimit() > prev.bankLimit())
+            unlocks.append("§7銀行上限 §6").append(plugin.money(def.bankLimit())).append("　");
+        if (def.xpBonusPercent() > prev.xpBonusPercent()) unlocks.append("§7經驗加成 §f+").append(def.xpBonusPercent()).append("%　");
+        if (def.allyLimit() > prev.allyLimit()) unlocks.append("§7盟友上限 §f").append(def.allyLimit()).append("　");
+        if (def.warLimit() > prev.warLimit()) unlocks.append("§7公會戰上限 §f").append(def.warLimit()).append(" §7場　");
+        String tail = unlocks.isEmpty() ? "" : "\n§8◆ §7解鎖：" + unlocks.toString().strip();
+        return "§6★ §7公會等級提升至 §f§lLv." + g.level() + "§7！" + tail;
     }
 }

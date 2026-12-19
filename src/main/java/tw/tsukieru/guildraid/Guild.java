@@ -29,7 +29,7 @@ public final class Guild {
     private boolean friendlyFireProtection = true;
     private Rank withdrawRank = Rank.OFFICER;
     private Rank vaultRank = Rank.MEMBER;
-    // 公會倉庫物品（null = 空格），大小由 config warehouse.pages 決定，載入時調整
+    // 公會倉庫物品（null = 空格），大小由 level.yml 倉庫頁數決定，只增不減以免遺失物品
     private ItemStack[] vaultItems = new ItemStack[0];
 
     public Guild(UUID id, String name, String tag, UUID leader) {
@@ -62,11 +62,11 @@ public final class Guild {
     public void setFriendlyFireProtection(boolean v) { this.friendlyFireProtection = v; }
     public void setWithdrawRank(Rank r) { if (r != null) this.withdrawRank = r; }
     public void setVaultRank(Rank r) { if (r != null) this.vaultRank = r; }
-    /** 確保倉庫陣列大小符合設定頁數，保留既有物品。 */
+    /** 確保倉庫陣列至少有設定頁數的大小；只增不減，等級下調也不會遺失物品。 */
     public void ensureVaultSize(int slots) {
-        if (vaultItems.length == slots) return;
+        if (vaultItems.length >= slots) return;
         ItemStack[] next = new ItemStack[slots];
-        System.arraycopy(vaultItems, 0, next, 0, Math.min(vaultItems.length, slots));
+        System.arraycopy(vaultItems, 0, next, 0, vaultItems.length);
         vaultItems = next;
     }
     public boolean canUseVault(UUID player) {
@@ -103,16 +103,17 @@ public final class Guild {
     public boolean isMember(UUID player) { return members.containsKey(player); }
     public boolean canManage(UUID player) { return rank(player) == Rank.LEADER || rank(player) == Rank.OFFICER; }
     public boolean isLeader(UUID player) { return rank(player) == Rank.LEADER; }
-    public int maxMembers(int base, int perLevel) { return base + Math.max(0, level - 1) * perLevel; }
+    public LevelConfig.LevelDef levelDef() { return LevelConfig.current().def(level); }
+    public int maxMembers() { return levelDef().maxMembers(); }
+    /** 依 level.yml 重新計算等級（載入或 reload 後呼叫）。 */
+    public void refreshLevel() { recalcLevel(); }
     public double kd() { return deaths <= 0 ? kills : (double) kills / deaths; }
     public double warWinRate() {
         long total = warWins + warLosses;
         return total == 0 ? 0D : (double) warWins / total;
     }
-    public long raidScore() { return kills * 3L + warWins * 100L + level * 10L; }
-    public long xpToNextLevel() {
-        long next = 250L * (long) level * (long) level;
-        return Math.max(0L, next - xp);
-    }
-    private void recalcLevel() { level = Math.max(1, (int) Math.floor(Math.sqrt(xp / 250.0)) + 1); }
+    public long raidScore() { return kills * 3L + warWins * 100L + levelDef().raidScoreBonus(); }
+    public long xpToNextLevel() { return LevelConfig.current().xpToNext(level, xp); }
+    public boolean isMaxLevel() { return level >= LevelConfig.current().maxLevel(); }
+    private void recalcLevel() { level = LevelConfig.current().levelForXp(xp); }
 }
