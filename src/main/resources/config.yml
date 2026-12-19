@@ -1,0 +1,49 @@
+settings:
+  friendly-fire: false
+  death-stat-enabled: true
+  xp-per-kill: 25
+  xp-per-war-kill: 50
+  war-kill-point: 1
+  war-win-points: 50
+  war-duration-minutes: 60
+  max-active-wars: 3
+  invite-timeout-seconds: 120
+  max-members-base: 8
+  max-members-per-level: 2
+  min-name-length: 3
+  max-name-length: 16
+  min-tag-length: 2
+  max-tag-length: 5
+  create-cost: 0.0
+  bank-withdraw-min: 1.0
+ui:
+  use-dialog: true
+  use-bedrock-forms: true
+  sound-feedback: true
+bank:
+  enabled: true
+  use-vault: true
+  # LEADER / OFFICER / MEMBER - minimum rank allowed to withdraw from the guild bank
+  withdraw-rank: OFFICER
+sounds:
+  open: UI_TOAST_IN
+  click: UI_BUTTON_CLICK
+  error: ENTITY_VILLAGER_NO
+  invite: BLOCK_NOTE_BLOCK_PLING
+  success: ENTITY_PLAYER_LEVELUP
+  leave: BLOCK_NOTE_BLOCK_BASS
+  kill: ENTITY_ARROW_HIT_PLAYER
+  level-up: ENTITY_PLAYER_LEVELUP
+  war: ENTITY_ENDER_DRAGON_GROWL
+  bank: ENTITY_EXPERIENCE_ORB_PICKUP
+database:
+  type: SQLITE
+  mysql:
+    host: 127.0.0.1
+    port: 3306
+    database: guildraid
+    username: root
+    password: ""
+    ssl: false
+messages:
+  prefix: "§8[§bGuildRaid§8] §r"

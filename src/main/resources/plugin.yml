@@ -1,0 +1,27 @@
+name: GuildRaid
+version: '2.0.0'
+main: tw.tsukieru.guildraid.GuildRaidPlugin
+api-version: '26.2'
+folia-supported: true
+author: Tsukieru
+description: A polished Guild, War and Raid system built for Paper/Folia 26.2.
+commands:
+  guild:
+    description: Open the GuildRaid dashboard or manage your guild.
+    aliases: [g, guilds]
+    usage: /guild <menu|create|invite|accept|leave|disband|kick|promote|demote|transfer|info|members|top|bank|ally|unally|relations|war|unwar|warinfo|forfeit|admin>
+permissions:
+  guildraid.use:
+    description: Use GuildRaid.
+    default: true
+  guildraid.admin:
+    description: Manage GuildRaid as an administrator.
+    default: op
+libraries:
+  - org.xerial:sqlite-jdbc:3.50.3.0
+  - com.mysql:mysql-connector-j:9.4.0
+softdepend:
+  - floodgate
+  - Geyser-Spigot
+  - PlaceholderAPI
+  - Vault
