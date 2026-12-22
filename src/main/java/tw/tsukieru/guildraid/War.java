@@ -38,4 +38,10 @@ public final class War {
     }
     public int scoreOf(UUID guild) { return first.equals(guild) ? firstScore : secondScore; }
     public int enemyScoreOf(UUID guild) { return first.equals(guild) ? secondScore : firstScore; }
+    /** 深複製快照（存檔序列化用）。 */
+    public War copy() {
+        War c = new War(id, first, second, startedAt, endsAt);
+        c.firstScore = firstScore; c.secondScore = secondScore; c.active = active;
+        return c;
+    }
 }

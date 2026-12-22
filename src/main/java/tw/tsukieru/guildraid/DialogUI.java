@@ -28,9 +28,59 @@ public final class DialogUI implements Listener {
     private static final LegacyComponentSerializer LEGACY = LegacyComponentSerializer.legacySection();
 
     private final GuildRaidPlugin plugin;
+    /** 每玩家 Dialog 點擊冷卻（防偽造 custom click 連發）。 */
+    private final java.util.concurrent.ConcurrentHashMap<UUID, Long> lastClick =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long CLICK_COOLDOWN_MS = 250L;
+    /**
+     * 一次性確認 token：custom click 可被客戶端偽造，破壞性/金錢動作
+     * （解散、轉讓、踢出、升/降職、升級、錢包存提、設定儲存）按鈕一律帶
+     * 伺服器發行的一次性 token，綁定玩家+公會+動作+目標+到期（120 秒），
+     * 用過即銷毀；偽造或重放舊 click 無 token 一律拒絕，不能跳過確認畫面。
+     */
+    private record ConfirmToken(UUID playerId, UUID guildId, String action, UUID targetId, long expiresAt) {}
+    private final java.util.concurrent.ConcurrentHashMap<String, ConfirmToken> confirmTokens =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.security.SecureRandom tokenRandom = new java.security.SecureRandom();
+    private static final long CONFIRM_TOKEN_TTL_MS = 120_000L;
     public DialogUI(GuildRaidPlugin plugin) { this.plugin = plugin; }
 
-    public void show(Player p) { showMain(p); }
+    private String issueToken(Player p, UUID guildId, String action, UUID targetId) {
+        long now = System.currentTimeMillis();
+        if (confirmTokens.size() > 1024)
+            confirmTokens.entrySet().removeIf(e -> e.getValue().expiresAt() < now);
+        byte[] raw = new byte[16];
+        tokenRandom.nextBytes(raw);
+        String token = java.util.HexFormat.of().formatHex(raw);
+        confirmTokens.put(token, new ConfirmToken(p.getUniqueId(), guildId, action, targetId,
+                now + CONFIRM_TOKEN_TTL_MS));
+        return token;
+    }
+
+    /** 驗證並銷毀 token（一次性，驗證失敗也銷毀防猜測重試）。 */
+    private boolean consumeToken(Player p, Guild g, String action, UUID targetId, String token) {
+        if (token == null || g == null) return false;
+        ConfirmToken issued = confirmTokens.remove(token);
+        return issued != null
+                && issued.expiresAt() >= System.currentTimeMillis()
+                && issued.playerId().equals(p.getUniqueId())
+                && g.id().equals(issued.guildId())
+                && issued.action().equals(action)
+                && java.util.Objects.equals(issued.targetId(), targetId);
+    }
+
+    private boolean requireToken(Player p, Guild g, String action, UUID targetId, String token) {
+        if (consumeToken(p, g, action, targetId, token)) return true;
+        p.closeDialog();
+        p.sendMessage(plugin.msg("§c確認已過期或無效，請重新開啟面板操作。"));
+        plugin.sounds().play(p, "error");
+        return false;
+    }
+
+    /** 帶一次性 token 的按鈕（action id 格式 base.token，token 為 hex，符合 Key 字元集）。 */
+    private ActionButton tokenButton(Player p, String label, String baseAction, UUID guildId, UUID targetId) {
+        return button(label, baseAction + "." + issueToken(p, guildId, baseAction, targetId));
+    }
 
     public void showMain(Player p) {
         Guild g = plugin.guilds().byPlayer(p.getUniqueId());
@@ -38,8 +88,8 @@ public final class DialogUI implements Listener {
             open(p, Theme.title("公會系統"), Theme.noGuildBody(), null,
                     buttons(Theme.NO_GUILD_BUTTONS, Theme.NO_GUILD_ACTIONS));
         } else {
-            open(p, Theme.title("§8[§c" + g.tag() + "§8] §f公會面板"), Theme.guildCard(plugin, g), null,
-                    buttons(Theme.mainButtons(plugin.settings(p).guildChat()), Theme.MAIN_ACTIONS));
+            open(p, Theme.title("§8[§c" + g.displayTag() + "§8] §f公會面板"), Theme.guildCard(plugin, g, true), null,
+                    buttons(Theme.mainButtons(plugin.settings(p).guildChat(), g.hasHome()), Theme.MAIN_ACTIONS));
         }
         plugin.sounds().play(p, "open");
     }
@@ -50,6 +100,7 @@ public final class DialogUI implements Listener {
             case "members" -> showMembers(p);
             case "settings" -> showSettings(p);
             case "wallet" -> showWallet(p);
+            case "upgrade" -> showUpgrade(p, plugin.guilds().byPlayer(p.getUniqueId()));
             case "info" -> showInfo(p, plugin.guilds().byPlayer(p.getUniqueId()));
             case "list" -> showList(p, 0);
             case "top" -> showTop(p);
@@ -95,10 +146,12 @@ public final class DialogUI implements Listener {
         List<ActionButton> btns = new ArrayList<>();
         boolean selfTarget = targetId.equals(p.getUniqueId());
         if (!selfTarget && rank != Guild.Rank.LEADER) {
-            if (g.canManage(p.getUniqueId())) btns.add(button("§4▲ §f踢出公會", "kick_" + targetId));
+            Guild.Rank actorRank = g.rank(p.getUniqueId());
+            if (g.canManage(p.getUniqueId()) && actorRank != null && actorRank.ordinal() < rank.ordinal())
+                btns.add(button("§4▲ §f踢出公會", "kick_" + targetId));
             if (g.isLeader(p.getUniqueId())) {
-                if (rank == Guild.Rank.MEMBER) btns.add(button("§6★ §f升為副會長", "promote_" + targetId));
-                if (rank == Guild.Rank.OFFICER) btns.add(button("§7◆ §f降為成員", "demote_" + targetId));
+                if (rank == Guild.Rank.MEMBER) btns.add(tokenButton(p, "§6★ §f升為副會長", "promote_" + targetId, g.id(), targetId));
+                if (rank == Guild.Rank.OFFICER) btns.add(tokenButton(p, "§7◆ §f降為成員", "demote_" + targetId, g.id(), targetId));
                 btns.add(button("§6★ §f轉讓會長", "transfer_" + targetId));
             }
         }
@@ -106,9 +159,10 @@ public final class DialogUI implements Listener {
         open(p, Theme.title("管理成員"), body, null, btns);
     }
 
-    private void showConfirm(Player p, String title, String body, String confirmAction, String backAction) {
+    private void showConfirm(Player p, String title, String body, String confirmAction, String backAction,
+                             UUID guildId, UUID targetId) {
         open(p, Theme.title(title), body, null, List.of(
-                button("§4▲ §f確認", confirmAction),
+                tokenButton(p, "§4▲ §f確認", confirmAction, guildId, targetId),
                 button("§8◆ §f取消", backAction)));
     }
 
@@ -120,14 +174,17 @@ public final class DialogUI implements Listener {
             return;
         }
         List<DialogInput> inputs = List.of(
-                DialogInput.text("name", text("§7公會名稱")).initial(g.name()).maxLength(16).width(200).build(),
-                DialogInput.text("tag", text("§7公會標籤")).initial(g.tag()).maxLength(5).width(200).build(),
+                DialogInput.text("name", text("§7公會名稱（可加 & 色碼）")).initial(g.name()).maxLength(32).width(200).build(),
+                DialogInput.text("tag", text("§7公會前綴（可加 & 色碼）")).initial(g.tag()).maxLength(21).width(200).build(),
                 DialogInput.bool("friendly", text("§7友軍保護")).initial(g.friendlyFireProtection())
                         .onTrue("§6開").onFalse("§7關").build(),
                 DialogInput.singleOption("withdraw", text("§7銀行提領職位"), rankOptions(g.withdrawRank())).width(200).build(),
                 DialogInput.singleOption("vault", text("§7倉庫存取職位"), rankOptions(g.vaultRank())).width(200).build());
-        open(p, Theme.title("公會設定"), Theme.settingsBody(g), inputs, List.of(
-                button("§6★ §f儲存設定", "settings_save"),
+        String upgradeLabel = g.isMaxLevel() ? "§6★ §7已滿級"
+                : "§6★ §f升級公會（Lv." + (g.level() + 1) + " 需 " + plugin.money(g.nextUpgradeCost()) + "）";
+        open(p, Theme.title("公會設定"), Theme.settingsBody(plugin, g), inputs, List.of(
+                tokenButton(p, "§6★ §f儲存設定", "settings_save", g.id(), null),
+                button(upgradeLabel, "upgrade"),
                 button(Theme.BACK_BUTTON, "main")));
     }
 
@@ -138,6 +195,25 @@ public final class DialogUI implements Listener {
                     text("§f" + Theme.rankName(r) + " §7以上"), r == selected));
         }
         return out;
+    }
+
+    private void showUpgrade(Player p, Guild g) {
+        if (g == null) { p.sendMessage(plugin.msg("§c你目前沒有公會。")); return; }
+        if (!g.canManage(p.getUniqueId())) {
+            p.sendMessage(plugin.msg("§c只有會長或副會長可以升級公會。"));
+            plugin.sounds().play(p, "error");
+            return;
+        }
+        if (g.isMaxLevel()) {
+            p.sendMessage(plugin.msg("§c公會已達最高等級 Lv." + g.level() + "。"));
+            return;
+        }
+        String body = Theme.SEP + "\n"
+                + "§6★ §f§l升級公會 §7Lv." + g.level() + " §8→ §fLv." + (g.level() + 1) + "\n"
+                + "§7升級費 §6" + plugin.money(g.nextUpgradeCost())
+                + " §7（從公會銀行扣，目前 §6" + plugin.money(g.bank()) + "§7）\n"
+                + Theme.SEP;
+        showConfirm(p, "升級公會", body, "upgrade_confirm", "settings", g.id(), null);
     }
 
     private void showWallet(Player p) {
@@ -154,19 +230,20 @@ public final class DialogUI implements Listener {
                 DialogInput.text("amount", text("§7金額")).initial("").maxLength(16).width(200).build());
         open(p, Theme.title(deposit ? "存入公會錢包" : "提領公會錢包"),
                 Theme.walletBody(plugin, g, p), inputs, List.of(
-                        button(deposit ? "§6$ §f確認存入" : "§c$ §f確認提領",
-                                deposit ? "wallet_deposit_confirm" : "wallet_withdraw_confirm"),
+                        tokenButton(p, deposit ? "§6$ §f確認存入" : "§c$ §f確認提領",
+                                deposit ? "wallet_deposit_confirm" : "wallet_withdraw_confirm", g.id(), null),
                         button("§8◆ §f返回錢包", "wallet")));
     }
 
     private void showInfo(Player p, Guild g) {
-        if (g == null) { p.sendMessage(plugin.msg("§c找不到公會。")); return; }
-        String card = Theme.guildCard(plugin, g);
+        if (g == null || plugin.guilds().get(g.id()) != g) { p.sendMessage(plugin.msg("§c找不到公會。")); return; }
+        boolean member = g.isMember(p.getUniqueId());
+        String card = Theme.guildCard(plugin, g, member); // 非成員不顯示銀行餘額
         int cut = card.lastIndexOf("\n" + Theme.SEP);
         String body = card.substring(0, cut) + "\n"
                 + "§7◆ §7盟友 §f" + g.allies().size() + " §8| §7敵對 §f" + g.enemies().size()
                 + " §8| §7戰爭中 §f" + g.wars().size() + "\n"
-                + Theme.levelBody(plugin, g) + "\n" + Theme.SEP;
+                + Theme.levelBody(plugin, g, member) + "\n" + Theme.SEP;
         open(p, Theme.title("公會資訊"), body, null,
                 List.of(button(Theme.BACK_BUTTON, "main")));
     }
@@ -180,7 +257,7 @@ public final class DialogUI implements Listener {
         List<ActionButton> btns = new ArrayList<>();
         for (int i = cur * LIST_PER_PAGE; i < Math.min(all.size(), (cur + 1) * LIST_PER_PAGE); i++) {
             Guild g = all.get(i);
-            btns.add(button("§8[§c" + g.tag() + "§8] §f" + g.name()
+            btns.add(button("§8[§c" + g.displayTag() + "§8] §f" + g.displayName()
                     + " §8| §7Lv." + g.level() + " §8| §7成員 §f" + g.members().size(), "guildinfo_" + g.id()));
         }
         if (cur > 0) btns.add(button("§6◆ §f上一頁", "listpage_" + (cur - 1)));
@@ -194,7 +271,7 @@ public final class DialogUI implements Listener {
         List<ActionButton> btns = new ArrayList<>();
         for (int i = 0; i < Math.min(10, top.size()); i++) {
             Guild g = top.get(i);
-            btns.add(button("§6★ §f#" + (i + 1) + " §8[§c" + g.tag() + "§8] §f" + g.name()
+            btns.add(button("§6★ §f#" + (i + 1) + " §8[§c" + g.displayTag() + "§8] §f" + g.displayName()
                     + " §8| §6" + g.raidScore(), "guildinfo_" + g.id()));
         }
         btns.add(button(Theme.BACK_BUTTON, "main"));
@@ -235,16 +312,16 @@ public final class DialogUI implements Listener {
             return;
         }
         String body = Theme.SEP + "\n"
-                + "§4▲ §f§l解散公會 §8[§c" + g.tag() + "§8] §f" + g.name() + "\n"
+                + "§4▲ §f§l解散公會 §8[§c" + g.displayTag() + "§8] §f" + g.displayName() + "\n"
                 + "§7公會、錢包餘額 §6" + plugin.money(g.bank()) + " §7與倉庫物品將永久刪除，無法復原。\n"
                 + Theme.SEP;
-        showConfirm(p, "解散公會", body, "disband_confirm", "main");
+        showConfirm(p, "解散公會", body, "disband_confirm", "main", g.id(), null);
     }
 
     private void showCreate(Player p) {
         List<DialogInput> inputs = List.of(
-                DialogInput.text("name", text("§7公會名稱（可中文）")).initial("").maxLength(16).width(200).build(),
-                DialogInput.text("tag", text("§7公會標籤 TAG")).initial("").maxLength(5).width(200).build());
+                DialogInput.text("name", text("§7公會名稱（可中文、可加 & 色碼）")).initial("").maxLength(32).width(200).build(),
+                DialogInput.text("tag", text("§7公會前綴（可加 & 色碼）")).initial("").maxLength(21).width(200).build());
         open(p, Theme.title("建立公會"), Theme.noGuildBody(), inputs, List.of(
                 button("§6★ §f建立公會", "create_confirm"),
                 button(Theme.BACK_BUTTON, "main")));
@@ -284,44 +361,96 @@ public final class DialogUI implements Listener {
         if (!e.getIdentifier().namespace().equals("guildraid")) return;
         if (!(e.getCommonConnection() instanceof PlayerGameConnection c)) return;
         Player p = c.getPlayer();
+        // Dialog 偽造防護：custom click 可被客戶端偽造，先查權限 + 每玩家冷卻，
+        // 各操作內再複查公會/職位（handle 以 byPlayer 重新查詢，不用舊物件）。
+        if (!p.hasPermission("guildraid.use")) return;
+        long now = System.currentTimeMillis();
+        Long last = lastClick.put(p.getUniqueId(), now);
+        if (last != null && now - last < CLICK_COOLDOWN_MS) return;
+        if (lastClick.size() > 4096)
+            lastClick.entrySet().removeIf(en -> now - en.getValue() > 60_000L);
         String action = e.getIdentifier().value();
         DialogResponseView view = e.getDialogResponseView();
         plugin.scheduler().entity(p, () -> handle(p, action, view));
     }
 
-    private void handle(Player p, String a, DialogResponseView view) {
+    @EventHandler
+    public void onQuit(org.bukkit.event.player.PlayerQuitEvent e) {
+        lastClick.remove(e.getPlayer().getUniqueId());
+        confirmTokens.entrySet().removeIf(en -> en.getValue().playerId().equals(e.getPlayer().getUniqueId()));
+    }
+
+    private void handle(Player p, String rawAction, DialogResponseView view) {
+        if (!p.hasPermission("guildraid.use")) return; // 執行當下再查權限
         plugin.sounds().play(p, "click");
         Guild g = plugin.guilds().byPlayer(p.getUniqueId());
+        // 拆一次性 token（base.token）；無 token 的破壞性動作會在各分支被 requireToken 拒絕
+        String a = rawAction, token = null;
+        int dot = rawAction.lastIndexOf('.');
+        if (dot > 0) { a = rawAction.substring(0, dot); token = rawAction.substring(dot + 1); }
         if (a.startsWith("listpage_")) { showList(p, parseInt(a.substring(9))); return; }
         if (a.startsWith("member_")) { showMemberManage(p, uuid(a.substring(7))); return; }
         if (a.startsWith("guildinfo_")) { showInfo(p, plugin.guilds().get(uuid(a.substring(10)))); return; }
         if (a.startsWith("kick_")) {
             UUID target = uuid(a.substring(5));
             showConfirm(p, "踢出成員", Theme.SEP + "\n§4▲ §7確定要把 §f" + plugin.offlineName(target)
-                    + " §7踢出公會嗎？\n" + Theme.SEP, "kickconfirm_" + target, "member_" + target);
+                    + " §7踢出公會嗎？\n" + Theme.SEP, "kickconfirm_" + target, "member_" + target,
+                    g == null ? null : g.id(), target);
             return;
         }
-        if (a.startsWith("kickconfirm_")) { manage(p, g, uuid(a.substring(12)), "kick"); return; }
-        if (a.startsWith("promote_")) { manage(p, g, uuid(a.substring(8)), "promote"); return; }
-        if (a.startsWith("demote_")) { manage(p, g, uuid(a.substring(7)), "demote"); return; }
+        if (a.startsWith("kickconfirm_")) {
+            UUID target = uuid(a.substring(12));
+            if (requireToken(p, g, a, target, token)) manage(p, g, target, "kick");
+            return;
+        }
+        if (a.startsWith("promote_")) {
+            UUID target = uuid(a.substring(8));
+            if (requireToken(p, g, a, target, token)) manage(p, g, target, "promote");
+            return;
+        }
+        if (a.startsWith("demote_")) {
+            UUID target = uuid(a.substring(7));
+            if (requireToken(p, g, a, target, token)) manage(p, g, target, "demote");
+            return;
+        }
         if (a.startsWith("transfer_")) {
             UUID target = uuid(a.substring(9));
             showConfirm(p, "轉讓會長", Theme.SEP + "\n§6★ §7確定要把會長轉讓給 §f" + plugin.offlineName(target)
-                    + " §7嗎？你將變成一般成員。\n" + Theme.SEP, "transferconfirm_" + target, "member_" + target);
+                    + " §7嗎？你將變成一般成員。\n" + Theme.SEP, "transferconfirm_" + target, "member_" + target,
+                    g == null ? null : g.id(), target);
             return;
         }
-        if (a.startsWith("transferconfirm_")) { manage(p, g, uuid(a.substring(16)), "transfer"); return; }
+        if (a.startsWith("transferconfirm_")) {
+            UUID target = uuid(a.substring(16));
+            if (requireToken(p, g, a, target, token)) manage(p, g, target, "transfer");
+            return;
+        }
         switch (a) {
             case "main" -> showMain(p);
             case "vault" -> { p.closeDialog(); if (g != null) plugin.vaultGui().open(p, g, 0); }
+            case "home" -> { p.closeDialog(); if (g != null) plugin.teleportHome(p, g); }
             case "members" -> showMembers(p);
             case "settings" -> showSettings(p);
-            case "settings_save" -> saveSettings(p, g, view);
+            case "upgrade" -> showUpgrade(p, g);
+            case "upgrade_confirm" -> {
+                if (!requireToken(p, g, a, null, token)) return;
+                p.closeDialog();
+                if (g == null) { p.sendMessage(plugin.msg("§c你目前沒有公會。")); return; }
+                String error = plugin.upgradeGuild(p, g); // 內部複查職位/餘額，原子扣款
+                if (error != null) {
+                    p.sendMessage(plugin.msg("§c" + error));
+                    plugin.sounds().play(p, "error");
+                } else {
+                    p.sendMessage(plugin.msg("§6★ §7公會已升至 §fLv." + g.level() + "§7。"));
+                }
+                showWallet(p);
+            }
+            case "settings_save" -> { if (requireToken(p, g, a, null, token)) saveSettings(p, g, view); }
             case "wallet" -> showWallet(p);
             case "wallet_deposit" -> showWalletAmount(p, true);
             case "wallet_withdraw" -> showWalletAmount(p, false);
-            case "wallet_deposit_confirm" -> walletAmount(p, g, view, true);
-            case "wallet_withdraw_confirm" -> walletAmount(p, g, view, false);
+            case "wallet_deposit_confirm" -> { if (requireToken(p, g, a, null, token)) walletAmount(p, g, view, true); }
+            case "wallet_withdraw_confirm" -> { if (requireToken(p, g, a, null, token)) walletAmount(p, g, view, false); }
             case "chat" -> {
                 if (g == null) { p.sendMessage(plugin.msg("§c你目前沒有公會。")); return; }
                 plugin.setGuildChat(p, !plugin.settings(p).guildChat());
@@ -336,9 +465,10 @@ public final class DialogUI implements Listener {
             case "personal_save" -> savePersonal(p, view);
             case "disband" -> showDisband(p);
             case "disband_confirm" -> {
+                if (!requireToken(p, g, a, null, token)) return;
                 p.closeDialog();
                 if (g != null && g.isLeader(p.getUniqueId())) {
-                    String label = "§8[§c" + g.tag() + "§8] §f" + g.name();
+                    String label = "§8[§c" + g.displayTag() + "§8] §f" + g.displayName();
                     plugin.disbandGuild(g);
                     p.sendMessage(plugin.msg("§6★ §7已解散公會 " + label + "§7。"));
                     plugin.sounds().play(p, "leave");
@@ -351,7 +481,7 @@ public final class DialogUI implements Listener {
                 p.closeDialog();
                 if (name == null || tag == null || name.isBlank() || tag.isBlank()
                         || name.contains(" ") || tag.contains(" ")) {
-                    p.sendMessage(plugin.msg("§c請輸入公會名稱與標籤（不可含空格）。"));
+                    p.sendMessage(plugin.msg("§c請輸入公會名稱與前綴（不可含空格）。"));
                     plugin.sounds().play(p, "error");
                     return;
                 }
@@ -409,7 +539,7 @@ public final class DialogUI implements Listener {
         if (g == null || view == null) return;
         double amount;
         try {
-            amount = Double.parseDouble(String.valueOf(view.getText("amount")).trim());
+            amount = Guild.quantize(Double.parseDouble(String.valueOf(view.getText("amount")).trim()));
         } catch (Exception e) {
             p.sendMessage(plugin.msg("§c金額格式錯誤，請輸入數字。"));
             plugin.sounds().play(p, "error");

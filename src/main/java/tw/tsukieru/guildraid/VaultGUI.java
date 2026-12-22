@@ -5,6 +5,7 @@ import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
+import org.bukkit.event.inventory.InventoryAction;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryCreativeEvent;
@@ -15,9 +16,9 @@ import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 
 import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -34,7 +35,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *    關閉事件會先把舊畫面寫回，避免畫面覆蓋造成物品重現。
  * 3. 同一玩家同時只能有一個倉庫畫面（viewingByPlayer + pendingOpen 擋連點指令）。
  * 4. 每次點擊/拖曳（含 Shift、數字鍵、Q 丟棄、雙擊收集）後 1 tick 以 GUI
- *    內容為準同步寫回；最後一位觀看者關閉時再寫回一次並釋放共用畫面。
+ *    內容為準同步寫回（事件當下 GUI 尚未套用點擊，無法同 tick 讀取）並立即
+ *    存檔落盤；最後一位觀看者關閉時再寫回一次並釋放共用畫面。
  * 5. 每次操作都重新驗證權限；公會解散/頁數縮減時強制關閉並作廢畫面。
  */
 public final class VaultGUI implements Listener {
@@ -104,7 +106,8 @@ public final class VaultGUI implements Listener {
         VaultHolder holder = sharedViews.computeIfAbsent(g.id() + ":" + clamped, key -> {
             VaultHolder created = new VaultHolder(g.id(), clamped);
             Inventory inv = Bukkit.createInventory(created, 54,
-                    "§8[§6公會倉庫§8] §f" + g.name() + " §8- §7第 " + (clamped + 1) + "/" + pages(g) + " 頁");
+                    LegacyComponentSerializer.legacySection().deserialize(
+                            "§8[§6公會倉庫§8] §f" + g.displayName() + " §8- §7第 " + (clamped + 1) + "/" + pages(g) + " 頁"));
             created.inventory = inv;
             fill(created, g);
             return created;
@@ -135,7 +138,7 @@ public final class VaultGUI implements Listener {
                 ? named(Material.ARROW, "§6◆ §f上一頁")
                 : named(Material.GRAY_DYE, "§8◆ §7已是第一頁"));
         var nextDef = g.isMaxLevel() ? null : LevelConfig.current().def(g.level() + 1);
-        inv.setItem(47, named(Material.CHEST, "§6◆ §f公會倉庫 §8[§c" + g.tag() + "§8]",
+        inv.setItem(47, named(Material.CHEST, "§6◆ §f公會倉庫 §8[§c" + g.displayTag() + "§8]",
                 "§7等級 §fLv." + g.level() + " §8| §7頁數 §f" + pages(g) + " §7頁（§f" + pages(g) * PAGE_SIZE + " §7格）",
                 nextDef == null ? "§6★ §7已達最高等級"
                         : "§7升至 §fLv." + nextDef.level() + " §7可擴充至 §f" + nextDef.warehousePages() + " §7頁"));
@@ -150,8 +153,9 @@ public final class VaultGUI implements Listener {
         ItemStack item = new ItemStack(material);
         ItemMeta meta = item.getItemMeta();
         if (meta != null) {
-            meta.setDisplayName(name);
-            if (lore.length > 0) meta.setLore(List.of(lore));
+            var legacy = LegacyComponentSerializer.legacySection();
+            meta.displayName(legacy.deserialize(name));
+            if (lore.length > 0) meta.lore(java.util.Arrays.stream(lore).map(legacy::deserialize).toList());
             item.setItemMeta(meta);
         }
         return item;
@@ -162,14 +166,18 @@ public final class VaultGUI implements Listener {
         if (holder.closed) return;
         Guild g = plugin.guilds().get(holder.guildId);
         if (g == null) return;
-        g.ensureVaultSize(pages(g) * PAGE_SIZE);
-        ItemStack[] items = g.vaultItems();
-        int base = holder.page * PAGE_SIZE;
-        for (int i = 0; i < PAGE_SIZE; i++) {
-            ItemStack stack = holder.inventory.getItem(i);
-            if (base + i < items.length) items[base + i] = stack == null || stack.getType().isAir() ? null : stack.clone();
-        }
-        plugin.saveAsync();
+        g.bankLock().lock(); // 與存檔快照/銀行共用 per-guild 鎖，避免複製時競態
+        try {
+            // 超出目前頁數的舊頁面也要完整寫回，不遺失物品
+            g.ensureVaultSize(Math.max(pages(g), holder.page + 1) * PAGE_SIZE);
+            ItemStack[] items = g.vaultItems();
+            int base = holder.page * PAGE_SIZE;
+            for (int i = 0; i < PAGE_SIZE; i++) {
+                ItemStack stack = holder.inventory.getItem(i);
+                if (base + i < items.length) items[base + i] = stack == null || stack.getType().isAir() ? null : stack.clone();
+            }
+        } finally { g.bankLock().unlock(); }
+        plugin.saveUrgent(); // 倉庫異動立即落盤（點擊後 1 tick 同步 + 立即存檔，不再等 20 tick）
     }
 
     private void scheduleSync(Player p, VaultHolder holder) {
@@ -189,6 +197,7 @@ public final class VaultGUI implements Listener {
     private void evictOutOfRangePages(Guild g) {
         for (VaultHolder holder : new ArrayList<>(sharedViews.values())) {
             if (!holder.guildId.equals(g.id()) || holder.page < pages(g)) continue;
+            sync(holder); // 逐出前先同步寫回，避免物品遺失/回滾
             holder.closed = true;
             sharedViews.remove(holder.key(), holder);
             for (var viewer : new ArrayList<>(holder.inventory.getViewers())) {
@@ -200,6 +209,7 @@ public final class VaultGUI implements Listener {
     private boolean invalid(Player p, VaultHolder holder) {
         Guild g = plugin.guilds().get(holder.guildId);
         return holder.closed || g == null || !g.canUseVault(p.getUniqueId())
+                || holder.page < 0 || holder.page >= pages(g) // 頁數範圍檢查
                 || viewingByPlayer.get(p.getUniqueId()) != holder;
     }
 
@@ -209,7 +219,13 @@ public final class VaultGUI implements Listener {
         if (!(e.getWhoClicked() instanceof Player p)) return;
         if (invalid(p, holder)) {
             e.setCancelled(true);
+            sync(holder); // 逐出/關閉前先同步（頁數超範圍/權限變更也不遺失物品）
             p.closeInventory();
+            return;
+        }
+        // 雙擊收集（COLLECT_TO_CURSOR）會跨容器掃物品，取消防複製/掃走導航物品
+        if (e.getAction() == InventoryAction.COLLECT_TO_CURSOR) {
+            e.setCancelled(true);
             return;
         }
         Guild g = plugin.guilds().get(holder.guildId);
@@ -238,6 +254,7 @@ public final class VaultGUI implements Listener {
         if (!(e.getWhoClicked() instanceof Player p)) return;
         if (invalid(p, holder)) {
             e.setCancelled(true);
+            sync(holder);
             p.closeInventory();
             return;
         }
@@ -261,8 +278,15 @@ public final class VaultGUI implements Listener {
 
     @EventHandler
     public void onQuit(PlayerQuitEvent e) {
-        viewingByPlayer.remove(e.getPlayer().getUniqueId());
+        VaultHolder holder = viewingByPlayer.remove(e.getPlayer().getUniqueId());
         pendingOpen.remove(e.getPlayer().getUniqueId());
+        if (holder != null && !holder.closed) {
+            sync(holder); // 離線前先同步，避免最後操作遺失
+            boolean othersViewing = holder.inventory.getViewers().stream()
+                    .anyMatch(v -> v instanceof Player other
+                            && !other.getUniqueId().equals(e.getPlayer().getUniqueId()));
+            if (!othersViewing) sharedViews.remove(holder.key(), holder);
+        }
     }
 
     /** 公會解散時作廢並關閉所有倉庫畫面。 */

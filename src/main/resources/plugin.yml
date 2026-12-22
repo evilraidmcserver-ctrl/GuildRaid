@@ -1,15 +1,15 @@
 name: GuildRaid
-version: '2.3.1'
+version: '2.4.5'
 main: tw.tsukieru.guildraid.GuildRaidPlugin
 api-version: '26.2'
-folia-supported: true
+# folia-supported 未宣告：共用倉庫 Inventory 與 Guild 非同步欄位未達 Folia 區域執行緒安全，勿宣稱支援。
 author: Tsukieru
-description: 公會、公會戰與抄家積分系統（Paper/Folia 26.2，Java + Bedrock 跨平台介面）。
+description: 公會、公會戰與抄家積分系統（Paper 26.2，Java + Bedrock 跨平台介面）。
 commands:
   guild:
     description: 開啟公會面板或管理你的公會。
     aliases: [g, guilds]
-    usage: /guild <menu|create|invite|accept|leave|disband|kick|promote|demote|transfer|info|level|members|list|top|bank|vault|chat|settings|personal|ally|unally|relations|war|unwar|warinfo|forfeit|admin>
+    usage: /guild <menu|create|invite|accept|leave|disband|kick|promote|demote|transfer|info|level|upgrade|members|list|top|bank|vault|home|sethome|chat|settings|personal|ally|unally|relations|war|unwar|warinfo|forfeit|admin>
 permissions:
   guildraid.use:
     description: 使用公會系統。
@@ -21,6 +21,7 @@ libraries:
   - org.xerial:sqlite-jdbc:3.50.3.0
   - com.mysql:mysql-connector-j:9.4.0
 softdepend:
+  - RaidPvP
   - floodgate
   - Geyser-Spigot
   - PlaceholderAPI

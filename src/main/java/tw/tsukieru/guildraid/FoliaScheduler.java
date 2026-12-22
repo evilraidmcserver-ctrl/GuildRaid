@@ -1,6 +1,5 @@
 package tw.tsukieru.guildraid;
 
-import org.bukkit.Location;
 import org.bukkit.entity.Player;
 
 public final class FoliaScheduler {
@@ -10,5 +9,4 @@ public final class FoliaScheduler {
     public void delayGlobal(long ticks, Runnable task) { plugin.getServer().getGlobalRegionScheduler().runDelayed(plugin, t -> task.run(), ticks); }
     public void entity(Player p, Runnable task) { p.getScheduler().run(plugin, t -> task.run(), null); }
     public void entityDelay(Player p, long ticks, Runnable task) { p.getScheduler().runDelayed(plugin, t -> task.run(), null, ticks); }
-    public void region(Location location, Runnable task) { plugin.getServer().getRegionScheduler().run(plugin, location, t -> task.run()); }
 }

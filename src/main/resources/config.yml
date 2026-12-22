@@ -1,20 +1,29 @@
 settings:
   friendly-fire: false
   death-stat-enabled: true
+  # 擊殺經驗：只累積抄家分數（每 10 經驗 +1 分）與統計。
+  # 升級費用見 level.yml upgrade-cost，從公會銀行扣（/guild upgrade）。
   xp-per-kill: 25
+  # 公會戰擊殺經驗（與一般擊殺取高，不疊加）
   xp-per-war-kill: 50
   war-kill-point: 1
   war-win-points: 50
   war-duration-minutes: 60
-  # 同時公會戰上限改由 level.yml war-limit 依等級決定
   invite-timeout-seconds: 120
-  # 成員上限、倉庫頁數、銀行上限等改由 level.yml 依等級自定義
+  # 公會名稱/前綴長度（可見字數，不含 & 色碼；名稱與前綴皆支援 & 色碼）
   min-name-length: 3
   max-name-length: 16
   min-tag-length: 2
   max-tag-length: 5
   create-cost: 0.0
   bank-withdraw-min: 1.0
+  bank-deposit-min: 1.0
+home:
+  enabled: true
+  # 傳送讀取秒數（移動/受傷/戰鬥取消）
+  warmup-seconds: 3
+  # 不能設定公會家的世界（例如副本世界）
+  disabled-worlds: []
 ui:
   use-dialog: true
   use-bedrock-forms: true
@@ -26,7 +35,7 @@ bank:
   withdraw-rank: OFFICER
 warehouse:
   enabled: true
-  # 倉庫頁數改由 level.yml warehouse-pages 依等級決定（每頁 45 格）
+  # 倉庫頁數由 level.yml warehouse-pages 依等級決定（每頁 45 格）
   # 新公會預設的倉庫存取職位（之後可在公會設定裡改）
   default-rank: MEMBER
 sounds:

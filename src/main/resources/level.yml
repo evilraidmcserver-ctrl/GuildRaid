@@ -4,7 +4,8 @@
 #  每個等級可自定義以下權益，修改後輸入 /guild admin reload 套用
 #  （或重啟伺服器）。格式錯誤時會改用內建預設，不會影響開服。
 #
-#  xp-required       升到此等級所需的累積公會經驗（Lv.1 固定 0）
+#  upgrade-cost      升到此等級所需的金錢（從公會銀行扣，會長/副會長手動升級）
+#                    Lv.1 固定 0；擊殺經驗只累積抄家分數（每 10 經驗 +1 分）與統計
 #  max-members       成員人數上限
 #  warehouse-pages   公會倉庫頁數（每頁 45 格）
 #  bank-limit        公會銀行存款上限（-1 = 無上限）
@@ -14,11 +15,13 @@
 #  war-limit         同時進行的公會戰上限
 #
 #  可自由增減等級（例如只到 5 級、或加到 15 級），
-#  經驗門檻請由低到高遞增；缺漏的欄位會沿用上一級的值。
+#  upgrade-cost 建議由低到高遞增；缺漏的欄位會沿用上一級的值
+#  （upgrade-cost 缺漏時用內建預設費用）。
+#  升級只往上付下一級費用。
 # ============================================================
 levels:
   1:
-    xp-required: 0
+    upgrade-cost: 0
     max-members: 8
     warehouse-pages: 1
     bank-limit: 100000
@@ -27,7 +30,7 @@ levels:
     ally-limit: 1
     war-limit: 1
   2:
-    xp-required: 250
+    upgrade-cost: 5000
     max-members: 10
     warehouse-pages: 2
     bank-limit: 250000
@@ -36,7 +39,7 @@ levels:
     ally-limit: 2
     war-limit: 2
   3:
-    xp-required: 1000
+    upgrade-cost: 15000
     max-members: 12
     warehouse-pages: 2
     bank-limit: 500000
@@ -45,7 +48,7 @@ levels:
     ally-limit: 2
     war-limit: 2
   4:
-    xp-required: 2250
+    upgrade-cost: 40000
     max-members: 14
     warehouse-pages: 3
     bank-limit: 1000000
@@ -54,7 +57,7 @@ levels:
     ally-limit: 3
     war-limit: 3
   5:
-    xp-required: 4000
+    upgrade-cost: 80000
     max-members: 16
     warehouse-pages: 3
     bank-limit: 2000000
@@ -63,7 +66,7 @@ levels:
     ally-limit: 3
     war-limit: 3
   6:
-    xp-required: 6250
+    upgrade-cost: 150000
     max-members: 18
     warehouse-pages: 4
     bank-limit: 3500000
@@ -72,7 +75,7 @@ levels:
     ally-limit: 4
     war-limit: 3
   7:
-    xp-required: 9000
+    upgrade-cost: 250000
     max-members: 20
     warehouse-pages: 4
     bank-limit: 5000000
@@ -81,7 +84,7 @@ levels:
     ally-limit: 4
     war-limit: 4
   8:
-    xp-required: 12250
+    upgrade-cost: 400000
     max-members: 22
     warehouse-pages: 5
     bank-limit: 7500000
@@ -90,7 +93,7 @@ levels:
     ally-limit: 5
     war-limit: 4
   9:
-    xp-required: 16000
+    upgrade-cost: 650000
     max-members: 24
     warehouse-pages: 5
     bank-limit: 10000000
@@ -99,7 +102,7 @@ levels:
     ally-limit: 5
     war-limit: 5
   10:
-    xp-required: 20250
+    upgrade-cost: 1000000
     max-members: 26
     warehouse-pages: 6
     bank-limit: -1

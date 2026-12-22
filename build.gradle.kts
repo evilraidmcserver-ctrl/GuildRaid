@@ -3,7 +3,7 @@ plugins {
 }
 
 group = "tw.tsukieru"
-version = "2.3.0"
+version = "2.4.5"
 description = "Guild system built for anarchy / raid Minecraft servers"
 
 repositories {
